@@ -2,7 +2,7 @@
 import React, { useEffect, useState, useMemo } from 'react';
 import { View, Text, StyleSheet, ScrollView, TouchableOpacity, TextInput, Alert, Modal, ActivityIndicator, FlatList } from 'react-native';
 import { useLocalSearchParams, useRouter } from 'expo-router';
-import { getFirestore, doc, onSnapshot } from '@react-native-firebase/firestore';
+import { getFirestore, doc, collection, query, where, onSnapshot } from '@react-native-firebase/firestore';
 import * as Clipboard from 'expo-clipboard';
 import DateTimePicker from '@react-native-community/datetimepicker';
 import Slider from '@react-native-community/slider';
@@ -10,7 +10,7 @@ import * as turf from '@turf/turf';
 import { Feather, MaterialCommunityIcons } from '@expo/vector-icons';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { fetchRiderProfile } from '../../../src/api/profile'; 
-import { Trip } from '../../../src/types/trips';
+import { Trip, TripMember } from '../../../src/types/trips';
 import { useAuth } from '../../../src/hooks/useAuth';
 import { useTripDraftStore } from '../../../src/store/useTripDraftStore';
 import { RoutePreviewMap } from '../../../src/components/trip/RoutePreviewMap';
@@ -81,18 +81,16 @@ export default function TripDetailsScreen() {
   const [isWeatherAvailable, setIsWeatherAvailable] = useState(true);
 
   const [memberNames, setMemberNames] = useState<Record<string, string>>({});
+  const [activeMemberIds, setActiveMemberIds] = useState<string[]>([]);
 
   const isLeader = localLeaderOverride !== null ? localLeaderOverride : (trip?.createdBy === user?.uid);
 
-  const otherMembers = useMemo(() => {
-    if (!trip || !trip.members) return [];
-    return trip.members
-      .filter(uid => uid !== user?.uid)
-      .map(uid => ({
-        uid,
-        name: memberNames[uid] || 'Loading...'
-      }));
-  }, [trip?.members, memberNames, user?.uid]);
+  const otherMembers = useMemo(() =>
+    activeMemberIds
+      .filter(uid => uid !== user?.uid && uid !== trip?.createdBy)
+      .map(uid => ({ uid, name: memberNames[uid] || 'Loading...' })),
+    [activeMemberIds, memberNames, user?.uid, trip?.createdBy]
+  );
 
 
   // Refresh the server-adjusted clock while this screen is open.
@@ -142,38 +140,40 @@ export default function TripDetailsScreen() {
     return () => unsubscribe();
   }, [id]);
 
-  // 2. Fetch Member Names
+  // 2. Listen to active membership documents, not the legacy trip.members array.
   useEffect(() => {
-    const fetchMemberNames = async () => {
-      if (!trip || !trip.members || trip.members.length === 0) return;
-      
-      const newNames: Record<string, string> = { ...memberNames };
-      let hasChanges = false;
+    if (!id) return;
+    setActiveMemberIds([]);
+    const membersQuery = query(
+      collection(getFirestore(), 'trips', id, 'members'),
+      where('status', '==', 'active')
+    );
+    return onSnapshot(membersQuery, snapshot => {
+      const ids = snapshot.docs
+        .filter(member => (member.data() as TripMember).status === 'active')
+        .map(member => member.id);
+      setActiveMemberIds(ids);
+    }, error => console.error('Failed to load active members:', error));
+  }, [id]);
 
-      for (const uid of trip.members) {
-        if (!newNames[uid]) {
-          try {
-            const profile = await fetchRiderProfile(uid);
-            if (profile && profile.name) {
-              newNames[uid] = profile.name;
-              hasChanges = true;
-            } else {
-              newNames[uid] = 'Rider'; 
-              hasChanges = true;
-            }
-          } catch (error) {
-            console.error("Failed to fetch member name:", error);
-          }
-        }
+  // Resolve names from the canonical user profiles.
+  useEffect(() => {
+    let cancelled = false;
+    const missing = activeMemberIds.filter(uid => !memberNames[uid]);
+    if (!missing.length) return;
+    Promise.all(missing.map(async uid => {
+      try {
+        const profile = await fetchRiderProfile(uid);
+        return [uid, profile?.name || 'Rider'] as const;
+      } catch (error) {
+        console.error('Failed to fetch member name:', error);
+        return [uid, 'Rider'] as const;
       }
-
-      if (hasChanges) {
-        setMemberNames(newNames);
-      }
-    };
-
-    fetchMemberNames();
-  }, [trip?.members]);
+    })).then(entries => {
+      if (!cancelled) setMemberNames(previous => ({ ...previous, ...Object.fromEntries(entries) }));
+    });
+    return () => { cancelled = true; };
+  }, [activeMemberIds, memberNames]);
 
   // 3. Fetch Weather
   useEffect(() => {
@@ -420,9 +420,9 @@ export default function TripDetailsScreen() {
   const dateStr = startDate.toLocaleDateString('en-US', { month: 'long', day: 'numeric', year: 'numeric' });
   const endDate = new Date(startDate.getTime() + durationMs);
 
-  const leaderName = (trip.createdByName && trip.createdByName !== 'Rider' && trip.createdByName !== 'Leader')
-    ? trip.createdByName 
-    : (user?.name || user?.email?.split('@')[0] || 'Leader');
+  const leaderName = memberNames[trip.createdBy]
+    || (trip.createdBy === user?.uid ? (user?.name || user?.email?.split('@')[0]) : undefined)
+    || 'Loading...';
 
   return (
     <View style={styles.container}>
@@ -725,7 +725,7 @@ export default function TripDetailsScreen() {
         <View style={styles.membersHeader}>
           <TouchableOpacity style={styles.routeTitleContainer} onPress={() => setIsMembersVisible(!isMembersVisible)}>
             <Feather name={isMembersVisible ? "chevron-up" : "chevron-down"} size={18} color={Colors.black} />
-            <Text style={styles.sectionLabel}>MEMBERS ({trip.members?.length || 1})</Text>
+            <Text style={styles.sectionLabel}>MEMBERS ({activeMemberIds.length})</Text>
           </TouchableOpacity>
         </View>
         
@@ -738,7 +738,7 @@ export default function TripDetailsScreen() {
                 <Text style={styles.leaderBadge}> LEADER</Text>
               </Text>
             </View>
-             {trip.members?.filter(uid => uid !== trip.createdBy).map((uid) => (
+             {activeMemberIds.filter(uid => uid !== trip.createdBy).map((uid) => (
                <View key={uid} style={styles.memberItem}>
                  <Feather name="user" size={16} color={Colors.black} />
                  <Text style={styles.memberName}>

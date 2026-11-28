@@ -1,102 +1,154 @@
-import React, { useRef, useEffect, useState, forwardRef, useImperativeHandle } from 'react';
-import { StyleProp, StyleSheet, ViewStyle, View } from 'react-native';
+
+import React, { useRef, useEffect, useState, forwardRef,useImperativeHandle,} from 'react';
+import {StyleProp, StyleSheet, ViewStyle, View,} from 'react-native';
 import MapboxGL from '@rnmapbox/maps';
-import * as Location from 'expo-location';
-import { config } from '../../constants/config';
-import { GeoPoint } from '../../types';
 import { useMapStore, MAP_STYLES } from '../../store/useMapStore';
-import {MapStyleSelector} from './MapStyleSelector';
+import { MapStyleSelector } from './MapStyleSelector';
 
-//export function FleetMapView({ centerCoordinate, style }: FleetMapViewProps) {
-  export const FleetMapView = forwardRef(({ style, onUserLocationUpdate }: any, ref) => 
-  {
-  const [hasPermission, setHasPermission] = useState(false);
-  const [initialCoords, setInitialCoords] = useState<[number, number]>([127.9842, 19.5999]);
-  const mapRef = useRef<MapboxGL.MapView>(null);
-  const cameraRef = useRef<MapboxGL.Camera>(null);
-  const { styleIndex } = useMapStore(); // ✅ Get current style
-  const currentStyle = MAP_STYLES[styleIndex];
+type Coordinates = [number, number];
 
-  
-    // Expose the setCamera function to the parent via ref
-  useImperativeHandle(ref, () => ({
-    recenter: (coords: [number, number]) => {
-      cameraRef.current?.setCamera({
-        centerCoordinate: coords,
-        zoomLevel: 14,
-        animationDuration: 1000,
-      });
-    }
-  }));
+export interface FleetMapViewRef {
+  recenter: (coords: Coordinates) => void;
+}
 
-     useEffect(() => {
-    (async () => {
-      const { status } = await Location.requestForegroundPermissionsAsync();
-      if (status === 'granted') {
-        setHasPermission(true);
-        // Fetch the user's location ONCE to set the initial camera
-        try{
-          const location = await Location.getCurrentPositionAsync({});
-          setInitialCoords([location.coords.longitude, location.coords.latitude]);
-        } catch (error) {
-            console.warn("Could not get location, using default.");
-          }
-       }
-     })();
-  }, []);
+interface FleetMapViewProps {
+  style?: StyleProp<ViewStyle>;
+  currentCoords?: {
+    latitude: number;
+    longitude: number;
+  } | null;
+  permissionGranted?: boolean;
+  onUserLocationUpdate?: (coords: Coordinates) => void;
+}
 
-  //const mapRef = useRef<MapboxGL.MapView>(null);
+const DEFAULT_COORDS: Coordinates = [127.9842, 19.5999];
 
-  /* const cameraTarget: [number, number] | undefined = centerCoordinate
-    ? [centerCoordinate.longitude, centerCoordinate.latitude]
-    : undefined; */
+export const FleetMapView = forwardRef<
+  FleetMapViewRef,
+  FleetMapViewProps
+>(
+  (
+    {
+      style,
+      currentCoords = null,
+      permissionGranted = false,
+      onUserLocationUpdate,
+    },
+    ref
+  ) => {
+    const cameraRef = useRef<MapboxGL.Camera>(null);
 
-  return (
-    <View style={style}>
-    <MapboxGL.MapView
-      style={styles.map}
-      ref={mapRef}
-     styleURL={currentStyle.url}
-    //  styleURL="mapbox://styles/mapbox/streets-v11" 
-      logoEnabled={false}
-      attributionEnabled={false}
-      scaleBarEnabled={false}
+    const [initialCoords, setInitialCoords] =
+      useState<Coordinates>(DEFAULT_COORDS);
 
-      //compassEnabled={true}
-      //compassViewMargins={{x:16, y: 650}}
-      //compassViewPosition={3}
+    const hasCenteredOnUser = useRef(false);
 
-      zoomEnabled={true}
-      scrollEnabled
-      pitchEnabled={true}
-      rotateEnabled={true}
+    const { styleIndex } = useMapStore();
+    const currentStyle = MAP_STYLES[styleIndex];
 
-    >
-      {hasPermission && (<MapboxGL.UserLocation visible ={true} showsUserHeadingIndicator={true} 
-       onUpdate={(location) => {
-              if (onUserLocationUpdate) {
-                onUserLocationUpdate([location.coords.longitude, location.coords.latitude]);
-              }
-            }}
-      /> )}
+    // Allow the parent Map screen to recenter the camera.
+    useImperativeHandle(ref, () => ({
+      recenter: (coords: Coordinates) => {
+        cameraRef.current?.setCamera({
+          centerCoordinate: coords,
+          zoomLevel: 14,
+          animationDuration: 1000,
+          animationMode: 'flyTo',
+        });
+      },
+    }));
 
-      {/* <MapboxGL.UserLocation visible showsUserHeadingIndicator minDisplacement={5} /> */}
+    // Center on the user's location once it becomes available.
+    // Do not request permissions here.
+    useEffect(() => {
+      if (!permissionGranted || !currentCoords) {
+        return;
+      }
 
-      <MapboxGL.Camera
-        ref={cameraRef}
-        centerCoordinate={initialCoords}
-        zoomLevel={14}
-        animationMode="flyTo"
-        animationDuration={600}
-      />
-   </MapboxGL.MapView>
-      <MapStyleSelector style={{ bottom:220, right: 16 }} />
-    </View>
-  );
-});
+      const coords: Coordinates = [
+        currentCoords.longitude,
+        currentCoords.latitude,
+      ];
+
+      if (!hasCenteredOnUser.current) {
+        hasCenteredOnUser.current = true;
+
+        setInitialCoords(coords);
+
+        cameraRef.current?.setCamera({
+          centerCoordinate: coords,
+          zoomLevel: 14,
+          animationDuration: 1000,
+          animationMode: 'flyTo',
+        });
+      }
+    }, [
+      permissionGranted,
+      currentCoords?.latitude,
+      currentCoords?.longitude,
+    ]);
+
+    // Reset initial centering if permission is revoked.
+    useEffect(() => {
+      if (!permissionGranted) {
+        hasCenteredOnUser.current = false;
+      }
+    }, [permissionGranted]);
+
+    return (
+      <View style={style}>
+        <MapboxGL.MapView
+          style={styles.map}
+          styleURL={currentStyle.url}
+          logoEnabled={false}
+          attributionEnabled={false}
+          scaleBarEnabled={false}
+          zoomEnabled={true}
+          scrollEnabled={true}
+          pitchEnabled={true}
+          rotateEnabled={true}
+        >
+          {permissionGranted && (
+            <MapboxGL.UserLocation
+              visible={true}
+              showsUserHeadingIndicator={true}
+              onUpdate={(location) => {
+                if (!location?.coords) {
+                  return;
+                }
+
+                onUserLocationUpdate?.([
+                  location.coords.longitude,
+                  location.coords.latitude,
+                ]);
+              }}
+            />
+          )}
+
+          <MapboxGL.Camera
+            ref={cameraRef}
+            centerCoordinate={initialCoords}
+            zoomLevel={14}
+            animationMode="flyTo"
+            animationDuration={600}
+          />
+        </MapboxGL.MapView>
+
+        <MapStyleSelector
+          style={{
+            bottom: 220,
+            right: 16,
+          }}
+        />
+      </View>
+    );
+  }
+);
+
+FleetMapView.displayName = 'FleetMapView';
 
 const styles = StyleSheet.create({
-  map:{
-    flex:1,
-  }
-})
+  map: {
+    flex: 1,
+  },
+});

@@ -1,3 +1,10 @@
+
+export const TRIP_LIMITS = {
+  MAX_MEMBERS: 100,
+  MAX_STOPOVERS: 10,
+  JOIN_CUTOFF_MINUTES: 15,
+  SCHEDULE_CLASH_HOURS: 6,
+} as const;
+
 export const MAX_TRIP_NAME_LENGTH = 25;
 export const MAX_TRIP_DESCRIPTION_LENGTH = 200;
-export const MAX_TRIP_STOPOVERS = 5;

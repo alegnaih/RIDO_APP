@@ -17,6 +17,7 @@ import {
 } from '../api/auth';
 import { useAuthStore } from '../store/authStore';
 import { getAuthErrorMessage } from '../utils/errors';
+import { RiderNameFields, formatRiderName, } from '../utils/formatRiderName';
 
 const AUTH_BOOTSTRAP_TIMEOUT_MS = 8000;
 
@@ -153,23 +154,71 @@ const signInWithEmail = useCallback(
 );
 
 
+  
   const signUpWithEmail = useCallback(
-    async (name: string, email: string, password: string, phone: string) => {
+    async (
+      nameFields: RiderNameFields,
+      email: string,
+      password: string,
+      phone: string
+    ): Promise<boolean> => {
       setLoading(true);
       clearError();
+
       try {
-        const displayId = await registerWithEmailPassword({ name, email, password, phone });
-        updateUser({ name, displayId });
+        const displayId = await registerWithEmailPassword({
+          ...nameFields,
+          email,
+          password,
+          phone,
+        });
+
+        const fullName = formatRiderName(nameFields);
+
+        updateUser({
+          ...nameFields,
+          name: fullName,
+          displayId,
+        });
+
         return true;
-      } catch (caught) {
-        setError(getAuthErrorMessage(caught, 'Failed to create your account.'));
-        return false;
-      } finally {
+
+} catch (caught: unknown) {
+  console.error('RIDO SIGNUP ERROR:', caught);
+
+  const errorCode =
+    caught &&
+    typeof caught === 'object' &&
+    'code' in caught
+      ? String(caught.code)
+      : 'unknown';
+
+  const errorMessage =
+    caught instanceof Error
+      ? caught.message
+      : String(caught);
+
+  console.error('Error Code:', errorCode);
+  console.error('Error Message:', errorMessage);
+
+  setError(
+    getAuthErrorMessage(
+      caught,
+      errorMessage || 'Failed to create your account.'
+    )
+  );
+
+  return false;
+}
+
+      
+      finally {
         setLoading(false);
       }
     },
-    [updateUser, setLoading, clearError, setError],
+    [updateUser, setLoading, clearError, setError]
   );
+
 
   const signInWithGoogle = useCallback(
     async (forceLink: boolean = false): Promise<boolean | 'LINK_PROMPT'> => {

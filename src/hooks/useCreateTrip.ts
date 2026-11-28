@@ -4,7 +4,7 @@ import { Alert } from 'react-native';
 import { useRouter } from 'expo-router';
 import { LocationPoint, Stopover } from '../types/trips';
 import { useTripDraftStore } from '../store/useTripDraftStore';
-import { MAX_TRIP_STOPOVERS } from '../constants/tripLimits';
+import { TRIP_LIMITS } from '../constants/tripLimits';
 
 export type SheetMode = 'details' | 'locations';
 
@@ -55,10 +55,10 @@ export function useCreateTrip(initialMode: SheetMode = 'details') {
 
 
   const addEmptyStopover = () => {
-    if (stopovers.length >= MAX_TRIP_STOPOVERS) {
+    if (stopovers.length >= TRIP_LIMITS.MAX_STOPOVERS) {
       Alert.alert(
         'Maximum Stopovers Reached',
-        'A trip can only have a maximum of 5 stopovers.'
+        `A trip can only have a maximum of ${TRIP_LIMITS.MAX_STOPOVERS} stopovers.`
       );
       return;
     }
@@ -96,10 +96,10 @@ export function useCreateTrip(initialMode: SheetMode = 'details') {
   };
 
   const addStopover = (point: LocationPoint) => {
-    if (stopovers.length >= MAX_TRIP_STOPOVERS) {
+    if (stopovers.length >= TRIP_LIMITS.MAX_STOPOVERS) {
       Alert.alert(
         'Maximum Stopovers Reached',
-        'A trip can only have a maximum of 5 stopovers.'
+        `A trip can only have a maximum of ${TRIP_LIMITS.MAX_STOPOVERS} stopovers.`
       );
       return;
     }
@@ -137,11 +137,18 @@ export function useCreateTrip(initialMode: SheetMode = 'details') {
       Alert.alert('Missing locations', 'Start/Meeting Point and Destination are required');
       return;
     }
+    if (stopovers.length > TRIP_LIMITS.MAX_STOPOVERS) {
+      Alert.alert(
+        'Too Many Stopovers',
+        `A trip can have a maximum of ${TRIP_LIMITS.MAX_STOPOVERS} stopovers.`
+      );
+      return;
+    }
     
-    // ✅ Save the final locations to Zustand so the Confirmation page can read them
+    //  Save the final locations to Zustand so the Confirmation page can read them
     draft.setLocations(meetingPoint, stopovers, endPoint);
     
-    // ✅ Navigate to Confirmation Page (NO Firebase creation here anymore)
+    // Navigate to Confirmation Page (NO Firebase creation here anymore)
     router.push('/trip-confirm');
   }, [meetingPoint, stopovers, endPoint, draft, router]); 
 

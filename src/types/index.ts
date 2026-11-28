@@ -4,7 +4,16 @@ export type UserRole = 'leader' | 'sweeper' | 'member';
 
 export interface RiderProfile {
   uid: string;
+
+  // Structured name fields
+  firstName?: string;
+  middleName?: string;
+  lastName?: string;
+  suffix?: string;
+
+  // Compatibility with existing RIDO screens
   name: string;
+
   email: string;
   phone: string;
   displayId?: string;
@@ -12,6 +21,7 @@ export interface RiderProfile {
   isOnline: boolean;
   lastSeen: number;
 }
+
 
 // ─── Trip Types ───────────────────────────────────────────────
 

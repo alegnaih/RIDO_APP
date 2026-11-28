@@ -2,7 +2,7 @@
 import React, { useEffect, useState, useMemo } from 'react';
 import { View, Text, StyleSheet, FlatList, TouchableOpacity, ActivityIndicator } from 'react-native';
 import { useRouter } from 'expo-router';
-import { getFirestore, collection, query, where, onSnapshot } from '@react-native-firebase/firestore';
+import { useMemberTrips } from '../../src/hooks/useMemberTrips';
 import { Feather, MaterialCommunityIcons } from '@expo/vector-icons';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { LinearGradient } from 'expo-linear-gradient';
@@ -48,7 +48,6 @@ export default function WeatherListScreen() {
   const { user } = useAuth();
 
   const [trips, setTrips] = useState<TripWithWeather[]>([]);
-  const [loading, setLoading] = useState(true);
   const [isSyncReady, setIsSyncReady] = useState(isTimeSynced());
   
   // ✅ Ticker to update the UI automatically when a trip ends
@@ -70,60 +69,48 @@ export default function WeatherListScreen() {
     return () => clearInterval(interval);
   }, [isSyncReady]);
 
+  const { trips: memberTrips, loading: tripsLoading, error: tripsError } = useMemberTrips(
+    isSyncReady ? user?.uid : undefined
+  );
+
   useEffect(() => {
-    if (!user?.uid || !isSyncReady) return;
-
-    const db = getFirestore();
-    const q = query(collection(db, 'trips'), where('members', 'array-contains', user.uid));
-
-    const unsubscribe = onSnapshot(q, async (snapshot) => {
-      const fetchedTrips: TripWithWeather[] = [];
-      
-      snapshot.forEach((doc) => {
-        const trip = { id: doc.id, ...doc.data() } as TripWithWeather;
-        // We fetch all valid trips, and filter them later during render based on the live clock
-        if (trip.status !== 'cancelled' && trip.status !== 'completed') {
-          fetchedTrips.push(trip);
-        }
-      });
-
-      fetchedTrips.sort((a, b) => (a.scheduledAt?.toDate()?.getTime() || 0) - (b.scheduledAt?.toDate()?.getTime() || 0));
-
-      const tripsWithWeather = await Promise.all(fetchedTrips.map(async (trip) => {
+    let cancelled = false;
+    const loadWeather = async () => {
+      const fetchedTrips = memberTrips
+        .filter(t => t.status !== 'cancelled' && t.status !== 'completed')
+        .sort((a, b) => (a.scheduledAt?.toDate()?.getTime() || 0) - (b.scheduledAt?.toDate()?.getTime() || 0));
+      const tripsWithWeather: TripWithWeather[] = await Promise.all(fetchedTrips.map(async (trip) => {
         const startDate = trip.scheduledAt?.toDate() || new Date();
         const daysUntil = (startDate.getTime() - getTrustedTime()) / (1000 * 3600 * 24);
-
         if (daysUntil > 5 || !trip.meetingPoint) {
           return { ...trip, weatherSummary: { isAvailable: false, temp: 0, condition: '' } };
         }
-
         try {
           const res = await fetch(`https://api.openweathermap.org/data/2.5/forecast?lat=${trip.meetingPoint.location.latitude}&lon=${trip.meetingPoint.location.longitude}&appid=${config.openWeatherApiKey}&units=metric`);
           const data = await res.json();
-          if (data.list && data.list.length > 0) {
+          if (data.list?.length) {
             const referenceTime = Math.max(startDate.getTime(), getTrustedTime()) / 1000;
-            const closest = data.list.reduce((prev: any, curr: any) => 
-              (Math.abs(curr.dt - referenceTime) < Math.abs(prev.dt - referenceTime) ? curr : prev)
+            const closest = data.list.reduce((prev: any, curr: any) =>
+              Math.abs(curr.dt - referenceTime) < Math.abs(prev.dt - referenceTime) ? curr : prev
             );
-            return { 
-              ...trip, 
-              weatherSummary: { 
-                isAvailable: true, 
-                temp: Math.round(closest.main.temp), 
-                condition: closest.weather[0].main 
-              } 
-            };
+            return { ...trip, weatherSummary: {
+              isAvailable: true, temp: Math.round(closest.main.temp), condition: closest.weather[0].main,
+            } };
           }
-        } catch (e) {}
+        } catch (e) {
+          console.error('Weather forecast unavailable:', e);
+        }
         return { ...trip, weatherSummary: { isAvailable: false, temp: 0, condition: '' } };
       }));
+      if (!cancelled) setTrips(tripsWithWeather);
+    };
+    void loadWeather();
+    return () => { cancelled = true; };
+  }, [memberTrips]);
 
-      setTrips(tripsWithWeather);
-      setLoading(false);
-    });
-
-    return () => unsubscribe();
-  }, [user?.uid, isSyncReady]);
+  useEffect(() => {
+    if (tripsError) console.error('Error fetching weather trips:', tripsError);
+  }, [tripsError]);
 
   // ✅ Dynamically filter out trips that have ended, recalculated every tick
   const visibleTrips = useMemo(() => {
@@ -137,7 +124,7 @@ export default function WeatherListScreen() {
     });
   }, [trips, tick]);
 
-  if (loading || !isSyncReady) return <View style={styles.center}><ActivityIndicator size="large" color={Colors.greenBtn} /></View>;
+  if (tripsLoading || !isSyncReady) return <View style={styles.center}><ActivityIndicator size="large" color={Colors.greenBtn} /></View>;
 
   return (
     <View style={styles.container}>

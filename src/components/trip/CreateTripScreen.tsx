@@ -59,7 +59,7 @@ export function CreateTripScreen({ onClose }: CreateTripScreenProps) {
   const router = useRouter();
   const { mode } = useLocalSearchParams<{ mode?: string }>();
   
-  // ✅ State for your custom modal
+  //  State for your custom modal
   const [noticeConfig, setNoticeConfig] = useState<{visible: boolean, message: string}>({ visible: false, message: '' });
   
   const trip = useCreateTrip(mode === 'locations' ? 'locations' : 'details');
@@ -77,18 +77,44 @@ export function CreateTripScreen({ onClose }: CreateTripScreenProps) {
 
   // Request Location Permission on Mount
   useEffect(() => {
-    (async () => {
-      const { status } = await Location.requestForegroundPermissionsAsync();
-      if (status === 'granted') {
-        setHasPermission(true);
-        try {
-          const location = await Location.getCurrentPositionAsync({});
-          setInitialCoords([location.coords.longitude, location.coords.latitude]);
-        } catch (error) {
-          console.warn("Could not get location, using default.");
+    let isMounted = true;
+
+    const initializeLocation = async () => {
+      try {
+        const permission =
+          await Location.getForegroundPermissionsAsync();
+
+        if (!isMounted) return;
+
+        if (!permission.granted) {
+          setHasPermission(false);
+          return;
         }
+
+        setHasPermission(true);
+
+        const location =
+          await Location.getCurrentPositionAsync({});
+
+        if (!isMounted) return;
+
+        setInitialCoords([
+          location.coords.longitude,
+          location.coords.latitude,
+        ]);
+      } catch (error) {
+        console.warn(
+          'Could not initialize trip location:',
+          error
+        );
       }
-    })();
+    };
+
+    void initializeLocation();
+
+    return () => {
+      isMounted = false;
+    };
   }, []);
 
   // Fetch Suggestions from Search Box API

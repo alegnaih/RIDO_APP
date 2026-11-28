@@ -11,16 +11,20 @@ const USERS_COLLECTION = 'users';
  */
 interface StoredRiderProfile {
   name?: unknown;
+  firstName?: unknown;
+  middleName?: unknown;
+  lastName?: unknown;
+  suffix?: unknown;
   email?: unknown;
   phone?: unknown;
-  displayId?: unknown; // ✅ ADDED THIS LINE
+  displayId?: unknown; 
   role?: unknown;
   emergencyContact?: unknown;
 }
 
 /** The subset of a profile a rider can change. Written with `merge` so it never clobbers other fields. */
 export type RiderProfileUpdate = Partial<
-  Pick<RiderProfile, 'name' | 'email' | 'phone' | 'displayId' | 'role'>
+  Pick<RiderProfile, 'name' | 'firstName' | 'middleName' | 'lastName' | 'suffix' | 'email' | 'phone' | 'displayId' | 'role'>
 >;
 
 function asString(value: unknown): string {
@@ -44,6 +48,10 @@ export async function fetchRiderProfile(uid: string): Promise<RiderProfile | nul
   return {
     uid,
     name: asString(stored.name),
+    firstName: asString(stored.firstName),
+    middleName: asString(stored.middleName),
+    lastName: asString(stored.lastName),
+    suffix: asString(stored.suffix),
     email: asString(stored.email),
     phone:
       getFirebaseAuth().currentUser?.uid === uid

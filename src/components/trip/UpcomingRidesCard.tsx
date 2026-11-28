@@ -2,7 +2,7 @@
 import React, { useEffect, useState } from 'react';
 import { View, Text, StyleSheet, TouchableOpacity, ActivityIndicator } from 'react-native';
 import { useRouter } from 'expo-router';
-import { getFirestore, collection, query, where, onSnapshot } from '@react-native-firebase/firestore';
+import { useMemberTrips } from '../../hooks/useMemberTrips';
 import { Feather, FontAwesome5 } from '@expo/vector-icons';
 import { useAuth } from '../../hooks/useAuth';
 import { Trip } from '../../types/trips';
@@ -14,45 +14,23 @@ export function UpcomingRidesCard() {
   const router = useRouter();
   const { user } = useAuth();
   const [upcomingTrip, setUpcomingTrip] = useState<Trip | null>(null);
-  const [loading, setLoading] = useState(true);
+
+  const { trips: memberTrips, loading, error } = useMemberTrips(user?.uid);
 
   useEffect(() => {
-    if (!user?.uid) return;
+    if (error) console.error('Error fetching upcoming rides:', error);
+  }, [error]);
 
-    const db = getFirestore();
-    const q = query(
-      collection(db, 'trips'),
-      where('members', 'array-contains', user.uid)
-    );
-
-    const unsubscribe = onSnapshot(q, (snapshot) => {
-      const now = getTrustedTime();
-      const validUpcomingTrips: Trip[] = [];
-
-      snapshot.forEach((doc) => {
-        const trip = { id: doc.id, ...doc.data() } as Trip;
-        const tripDate = trip.scheduledAt?.toDate()?.getTime() || 0;
-
-        // Only include trips that are planned and haven't started yet
-        if (trip.status === 'planned' && tripDate > now) {
-          validUpcomingTrips.push(trip);
-        }
-      });
-
-      // Sort by closest date first
-      validUpcomingTrips.sort((a, b) => {
-        const dateA = a.scheduledAt?.toDate()?.getTime() || 0;
-        const dateB = b.scheduledAt?.toDate()?.getTime() || 0;
-        return dateA - dateB;
-      });
-
-      // Take the very first one (the most upcoming)
-      setUpcomingTrip(validUpcomingTrips[0] || null);
-      setLoading(false);
-    });
-
-    return () => unsubscribe();
-  }, [user?.uid]);
+  useEffect(() => {
+    const now = getTrustedTime();
+    const upcoming = memberTrips
+      .filter(trip => trip.status === 'planned' &&
+        (trip.scheduledAt?.toDate()?.getTime() || 0) > now)
+      .sort((a, b) =>
+        (a.scheduledAt?.toDate()?.getTime() || 0) -
+        (b.scheduledAt?.toDate()?.getTime() || 0));
+    setUpcomingTrip(upcoming[0] || null);
+  }, [memberTrips]);
 
   if (loading) {
     return (

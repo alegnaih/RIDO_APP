@@ -39,12 +39,12 @@ export default function SettingsScreen()
             <Feather name="chevron-right" size={20} color={Colors.black} />
            </TouchableOpacity>
 
-          <TouchableOpacity style={styles.menuItem} onPress={() => router.push('/settings/edit-prof')}> 
+          <TouchableOpacity style={styles.menuItem} onPress={() => router.push('/legal/privacy')}> 
             <View style={styles.menuLeft}>
               <Feather name="map-pin" size={20} color={Colors.black} style={styles.menuIcon} />
                 <View style={styles.textContainer}> 
-                  <Text style={styles.menuName}>Privacy & Location</Text> 
-                  <Text style={styles.menuText}>Edit privacy and share location during rides</Text>
+                  <Text style={styles.menuName}>Privacy Notice</Text> 
+                  <Text style={styles.menuText}>Review how RIDO handles your information</Text>
                 </View>
             </View>
             <Feather name="chevron-right" size={20} color={Colors.black} />

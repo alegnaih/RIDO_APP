@@ -15,22 +15,47 @@ export default function ProfileScreen() {
   const displayId = user?.displayId || 'N/A';
   const userPhone = user?.phone || '';
 
-  // ✅ Local state for images (Replace with Firebase Storage URLs later)
+  //  Local state for images (Replace with Firebase Storage URLs later)
   const [avatarUri, setAvatarUri] = useState<string | null>(null);
   const [headerUri, setHeaderUri] = useState<string | null>(null);
 
-  // ✅ Image Picker Function
+  //  Image Picker Function
   const pickImage = async (type: 'avatar' | 'header') => {
-    const result = await ImagePicker.launchImageLibraryAsync({
-      mediaTypes: ['images'],
-      allowsEditing: true,
-      aspect: type === 'avatar' ? [1, 1] : [16, 9],
-      quality: 0.8,
-    });
+    try {
+      const result = await ImagePicker.launchImageLibraryAsync({
+        mediaTypes: ['images'],
+        allowsEditing: true,
+        aspect: type === 'avatar' ? [1, 1] : [16, 9],
+        quality: 0.8,
+      });
 
-    if (!result.canceled) {
-      if (type === 'avatar') setAvatarUri(result.assets[0].uri);
-      if (type === 'header') setHeaderUri(result.assets[0].uri);
+      // User canceled the system photo picker.
+      if (result.canceled) {
+        return;
+      }
+
+      const selectedImage = result.assets?.[0];
+
+      if (!selectedImage?.uri) {
+        Alert.alert(
+          'Photo Selection Failed',
+          'No valid image was selected. Please try again.'
+        );
+        return;
+      }
+
+      if (type === 'avatar') {
+        setAvatarUri(selectedImage.uri);
+      } else {
+        setHeaderUri(selectedImage.uri);
+      }
+    } catch (error) {
+      console.error('Failed to select profile image:', error);
+
+      Alert.alert(
+        'Unable to Select Photo',
+        'Something went wrong while opening your photos. Please try again.'
+      );
     }
   };
 

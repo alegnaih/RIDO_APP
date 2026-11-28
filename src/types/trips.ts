@@ -1,45 +1,43 @@
-// src/types/trip.ts
-export interface GeoPoint {
-  latitude: number;
-  longitude: number;
-}
+// src/types/trips.ts
+import type { Timestamp } from '@react-native-firebase/firestore';
 
-export interface LocationPoint {
-  name: string;
-  address?: string;
-  location: GeoPoint;
-  isFromSearch?: boolean;
+export interface GeoPoint { latitude: number; longitude: number }
+export interface LocationPoint { name: string; address?: string; location: GeoPoint; isFromSearch?: boolean }
+export interface Stopover extends LocationPoint { id: string; order: number }
+export type TripMemberRole = 'leader' | 'sweeper' | 'member';
+export type TripMemberStatus = 'active' | 'left';
+export interface TripMember {
+  userId: string;
+  role: TripMemberRole;
+  status: TripMemberStatus;
+  joinedAt: Timestamp;
+  leftAt?: Timestamp;
+  rejoinedAt?: Timestamp;
 }
-
-export interface Stopover extends LocationPoint {
-  id: string;
-  order: number;
-}
-
 export interface Trip {
   id: string;
   shareCode: string;
   title: string;
   description?: string;
   createdBy: string;
-  createdByName?: string;
-  createdAt: any;
-  updatedAt: any;
+  createdAt: Timestamp;
+  updatedAt: Timestamp;
   status: 'planned' | 'active' | 'completed' | 'cancelled';
-  scheduledAt: any | null;
-  startTime?: string;                 // "09:30 AM"
-  meetingPoint: LocationPoint;        // Start/Meeting Point
-  startPoint: LocationPoint;          // same as meetingPoint in your design
-  endPoint: LocationPoint;            // Destination
+  scheduledAt: Timestamp | null;
+  startTime?: string;
+  meetingPoint: LocationPoint;
+  startPoint: LocationPoint;
+  endPoint: LocationPoint;
   stopovers: Stopover[];
-  members: string[];
   memberCount: number;
   maxMembers: number;
   isPublic: boolean;
   inviteLink?: string;
-  strayThreshold?: number; // in meters, optional
+  strayThreshold?: number;
   totalDistance?: string;
   routeGeometry?: any;
   routeLegDistances?: string[];
   routeLegDurations?: number[];
+  cancelledBy?: string;
+  cancelledAt?: Timestamp;
 }

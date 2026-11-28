@@ -1,129 +1,93 @@
-// app(tabs)_layout.tsx
-import { Tabs } from 'expo-router';
-import { Colors, DarkTheme } from '../../src/theme/colors';
-import { Redirect } from 'expo-router';
+import { Redirect, Tabs } from 'expo-router';
+import { useEffect, useState } from 'react';
+import { View, Text, TouchableOpacity, StyleSheet } from 'react-native';
+import { Colors } from '../../src/theme/colors';
 import { useAuth } from '../../src/hooks/useAuth';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { FontAwesome5 } from '@expo/vector-icons';
-import { config } from '../../src/constants/config';
+import { getLegalAcknowledgmentStatus } from '../../src/api/legal';
+import { getFirebaseAuth } from '../../src/api/firebase';
+import { useRegistrationFlowStore } from '../../src/store/useRegistrationFlowStore';
 
-// console.log("🔥 MAPBOX TOKEN CHECK:", config.mapboxAccessToken);
+type LegalStatus = 'checking' | 'approved' | 'missing' | 'error';
 
-export default function TabLayout() 
-{
+export default function TabLayout() {
   const insets = useSafeAreaInsets();
-  const { isLoading, isAuthenticated } = useAuth();
+  const { isLoading, isAuthenticated, user } = useAuth();
+  const phase = useRegistrationFlowStore((state) => state.phase);
+  const [legalStatus, setLegalStatus] = useState<LegalStatus>('checking');
+  const [retryCount, setRetryCount] = useState(0);
+
+  useEffect(() => {
+    let cancelled = false;
+    if (isLoading || !isAuthenticated || !user?.uid || phase !== 'idle') {
+      setLegalStatus('checking');
+      return () => { cancelled = true; };
+    }
+
+    setLegalStatus('checking');
+    async function checkLegalAcknowledgments() {
+      try {
+        const uid = getFirebaseAuth().currentUser?.uid;
+        if (!uid || uid !== user?.uid) {
+          throw new Error('Authenticated user is not ready.');
+        }
+        const status = await getLegalAcknowledgmentStatus(uid);
+        if (!cancelled) setLegalStatus(status.complete ? 'approved' : 'missing');
+      } catch (error) {
+        if (!cancelled) {
+          console.error('[RIDO LEGAL] Access check failed:', error);
+          setLegalStatus('error');
+        }
+      }
+    }
+    checkLegalAcknowledgments();
+    return () => { cancelled = true; };
+  }, [isLoading, isAuthenticated, user?.uid, phase, retryCount]);
+
   if (isLoading) return null;
   if (!isAuthenticated) return <Redirect href="/(auth)/login" />;
-  
+  // Never let the tab guard interrupt account creation or phone verification.
+  if (phase !== 'idle' || legalStatus === 'checking') return null;
+  if (legalStatus === 'missing') return <Redirect href="/(auth)/legal-consent" />;
+  if (legalStatus === 'error') {
+    return (
+      <View style={legalStyles.errorContainer}>
+        <Text style={legalStyles.errorText}>
+          Unable to verify your legal acknowledgments. Please check your connection.
+        </Text>
+        <TouchableOpacity onPress={() => setRetryCount((count) => count + 1)}>
+          <Text style={legalStyles.retryText}>Try Again</Text>
+        </TouchableOpacity>
+      </View>
+    );
+  }
+
   return (
-    <Tabs
-      screenOptions={() => ({
-        headerShown: false,
-    
-        tabBarActiveTintColor: Colors.white,
-        tabBarInactiveTintColor: Colors.lightGreen,
-
-        tabBarLabelStyle: {fontSize:11, fontWeight: '600', marginBottom: 6,},
-
-        tabBarStyle:{ position: 'absolute', bottom: insets.bottom + 16, 
-                      left:24, right: 24, height: 65, borderRadius:32,
-                      backgroundColor:Colors.darkGreen, elevation:8,
-                      shadowColor: Colors.black, shadowOffset: {width:0, height:4},
-                      shadowOpacity:0.15, shadowRadius: 8, borderTopWidth:0,
-                      paddingBottom:0, paddingTop: 8},
-      })}
-    >  
-      <Tabs.Screen name="map" options={{ title: 'Map', 
-                  tabBarIcon: ({color}) => <FontAwesome5 name="map-marked" size={22} color={color} /> }} />
-      <Tabs.Screen name="my-trips" options={{ title: 'My Trips', 
-                  tabBarIcon: ({color}) => <FontAwesome5 name="calendar" size={22} color={color} /> }} />
-      <Tabs.Screen name="weather" options={{ title: 'Weather', 
-                  tabBarIcon: ({color}) => <FontAwesome5 name="cloud-sun" size={22} color={color} /> }} />
-      <Tabs.Screen name="profile" options={{ title: 'Profile', 
-                  tabBarIcon: ({color}) => <FontAwesome5 name="user-alt" size={22} color={color} /> }} />
-     
+    <Tabs screenOptions={() => ({
+      headerShown: false,
+      tabBarActiveTintColor: Colors.white,
+      tabBarInactiveTintColor: Colors.lightGreen,
+      tabBarLabelStyle: { fontSize: 11, fontWeight: '600', marginBottom: 6 },
+      tabBarStyle: {
+        position: 'absolute', bottom: insets.bottom + 16,
+        left: 24, right: 24, height: 65, borderRadius: 32,
+        backgroundColor: Colors.darkGreen, elevation: 8,
+        shadowColor: Colors.black, shadowOffset: { width: 0, height: 4 },
+        shadowOpacity: 0.15, shadowRadius: 8, borderTopWidth: 0,
+        paddingBottom: 0, paddingTop: 8,
+      },
+    })}>
+      <Tabs.Screen name="map" options={{ title: 'Map', tabBarIcon: ({ color }) => <FontAwesome5 name="map-marked" size={22} color={color} /> }} />
+      <Tabs.Screen name="my-trips" options={{ title: 'My Trips', tabBarIcon: ({ color }) => <FontAwesome5 name="calendar" size={22} color={color} /> }} />
+      <Tabs.Screen name="weather" options={{ title: 'Weather', tabBarIcon: ({ color }) => <FontAwesome5 name="cloud-sun" size={22} color={color} /> }} />
+      <Tabs.Screen name="profile" options={{ title: 'Profile', tabBarIcon: ({ color }) => <FontAwesome5 name="user-alt" size={22} color={color} /> }} />
     </Tabs>
   );
 }
 
-/*function CustomTabBar({ state, descriptors, navigation }: BottomTabBarProps) {
-  const tabs = [
-    { key: 'map', label: 'Map' },
-    { key: 'weather', label: 'Weather' },
-    { key: 'profile', label: 'Profile' },
-  ];
-
-  return (
-    <View style={styles.tabBarContainer}>
-      {tabs.map((tab) => {
-        const isFocused = state.index === tabs.findIndex((t) => t.key === tab.key);
-        const onPress = () => {
-          const event = navigation.emit({
-            type: 'tabPress',
-            target: tab.key,
-            canPreventDefault: true,
-          });
-          if (!isFocused && !event.defaultPrevented) {
-            navigation.navigate(tab.key as never);
-          }
-        };
-        return (
-          <TouchableOpacity
-            key={tab.key}
-            onPress={onPress}
-            activeOpacity={0.7}
-            style={[styles.tabButton, isFocused && styles.tabButtonActive]}
-            hitSlop={12}
-          >
-            <Text style={[styles.tabLabel, isFocused && styles.tabLabelActive]}>{tab.label}</Text>
-            {isFocused && <View style={styles.tabIndicator} />}
-          </TouchableOpacity>
-        );
-      })}
-    </View>
-  );
-} 
-
-const styles = StyleSheet.create
-({
-
-  tabBarContainer: 
-  {
-    
-  },
-
-  tabButton: {
-    flex: 1,
-    alignItems: 'center',
-    justifyContent: 'center',
-    minHeight: 48,
-    paddingVertical: 8, 
-  },
-  tabButtonActive: {
-   // borderRadius: 12,
-   // marginHorizontal: 4,
-  },
-  tabLabel: {
-    //fontSize: 12,
-  //  fontWeight: '600',
-    //color: Colors.mediumGray,
-  },
-  tabLabelActive: 
-  {
-    color: Colors.offWhite,
-  },
-  tabIndicator: {
-    position: 'absolute',
-    bottom: 4,
-    width: 24,
-    height: 3,
-    backgroundColor: Colors.darkGreen,
-    borderRadius: 2,
-  },
-  tabBar: 
-  {
-    display: 'none',
-  }, 
-
-}); */
+const legalStyles = StyleSheet.create({
+  errorContainer: { flex: 1, backgroundColor: Colors.offWhite, justifyContent: 'center', alignItems: 'center', padding: 24 },
+  errorText: { color: Colors.black, fontSize: 15, textAlign: 'center', marginBottom: 20 },
+  retryText: { color: Colors.darkGreen, fontSize: 15, fontWeight: '700', textDecorationLine: 'underline' },
+});

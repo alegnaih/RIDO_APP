@@ -3,9 +3,9 @@ import { create } from 'zustand';
 
 interface AuthDraft {
   firstName: string;
-  middleName?: string;
+  middleName: string;
   lastName: string;
-  suffix?: string;
+  suffix: string;
   email: string;
   password: string;
   confirmPassword: string;

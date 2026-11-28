@@ -11,7 +11,7 @@ import { TripCodeModal } from '../src/components/trip/TripCodeModal';
 import { createTrip, updateTrip } from '../src/services/tripService';
 import Slider from '@react-native-community/slider';
 import {Colors} from '../src/theme/colors';
-import { MAX_TRIP_NAME_LENGTH, MAX_TRIP_DESCRIPTION_LENGTH, MAX_TRIP_STOPOVERS } from '../src/constants/tripLimits';
+import { MAX_TRIP_NAME_LENGTH, MAX_TRIP_DESCRIPTION_LENGTH, TRIP_LIMITS } from '../src/constants/tripLimits';
 import { getTrustedTime, getTrustedDate } from '../src/utils/time';
 import { doc, getDoc, getFirestore } from '@react-native-firebase/firestore';
 
@@ -76,8 +76,8 @@ export default function TripConfirmScreen() {
       Alert.alert('Description Too Long', `Descriptions cannot exceed ${MAX_TRIP_DESCRIPTION_LENGTH} characters.`);
       return;
     }
-    if (draft.stopovers.length > MAX_TRIP_STOPOVERS) {
-      Alert.alert('Maximum Stopovers Reached', `A trip can only have ${MAX_TRIP_STOPOVERS} stopovers.`);
+    if (draft.stopovers.length > TRIP_LIMITS.MAX_STOPOVERS) {
+      Alert.alert('Maximum Stopovers Reached', `A trip can only have ${TRIP_LIMITS.MAX_STOPOVERS} stopovers.`);
       return;
     }
     if (!draft.meetingPoint || !draft.endPoint) {
@@ -145,7 +145,6 @@ export default function TripConfirmScreen() {
           totalDistance: draft.totalDistance,
           routeLegDistances: draft.routeLegDistances,
           routeLegDurations: draft.routeLegDurations,
-          creatorName: user?.name || user?.email?.split('@')[0] || 'Leader',
         });
         setCreatedTrip({ id: trip.id, code: trip.shareCode });
       }

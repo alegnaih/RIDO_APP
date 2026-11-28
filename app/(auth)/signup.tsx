@@ -11,6 +11,8 @@ import { GoogleSigninButton } from '../../src/components/auth/GoogleSigninButton
 import { isValidPhoneNumber, normalizePhoneNumber } from '../../src/utils/phone';
 import { validatePassword } from '../../src/utils/passwordPolicy';
 import { Colors } from '../../src/theme/colors';
+import {Feather} from '@expo/vector-icons'
+import { useRegistrationFlowStore } from '../../src/store/useRegistrationFlowStore';
 
 export default function SignupScreen() {
   const router = useRouter();
@@ -18,7 +20,12 @@ export default function SignupScreen() {
   const { signUpWithEmail, signInWithGoogle, signOutGoogle, error, clearError, isLoading } = useAuth();
 
   const draft = useAuthDraftStore();
+  const beginEmailSignup = useRegistrationFlowStore((state) => state.beginEmailSignup);
+  const beginPhoneVerification = useRegistrationFlowStore((state) => state.beginPhoneVerification);
+  const finishEmailSignup = useRegistrationFlowStore((state) => state.finishEmailSignup);
   const [formError, setFormError] = useState<string | null>(null);
+  const [termsAccepted, setTermsAccepted] = useState(false);
+  const [privacyAcknowledged, setPrivacyAcknowledged] = useState(false);
 
       useFocusEffect(
         useCallback(() => {
@@ -33,7 +40,13 @@ export default function SignupScreen() {
   };
 
   const validate = (): string | null => {
-    if (!draft.name.trim()) return 'Enter your full name.';
+    if (!draft.firstName.trim()) {
+      return 'Please enter your first name.';
+    }
+
+    if (!draft.lastName.trim()) {
+      return 'Please enter your last name.';
+    }
 
     const email = draft.email.trim().toLowerCase();
 
@@ -67,42 +80,79 @@ export default function SignupScreen() {
       return 'Enter a valid mobile number, for example 09171234567.';
     }
 
+    if (!termsAccepted) {
+    return 'Please accept the Terms and Conditions.';
+    }
+    if (!privacyAcknowledged) {
+      return 'Please acknowledge the Privacy Notice.';
+    }
+
     return null;
   };
 
-  const handleSignUp = async () => {
-    const validationMessage = validate();
-    if (validationMessage) {
-      setFormError(validationMessage);
-      return;
-    }
+    const handleSignUp = async () => {
+      const validationMessage = validate();
 
-    setFormError(null);
-    const phone = normalizePhoneNumber(draft.phone);
-    const success = await signUpWithEmail(
-      draft.firstName.trim(),      
-      draft.middleName?.trim(),
-      draft.lastName.trim(),
-      draft.suffix?.trim(),
-      draft.email.trim(),
-      draft.password,
-      phone,
-    );
+      if (validationMessage) {
+        setFormError(validationMessage);
+        return;
+      }
 
-    if (success) {
-      draft.reset();
-      //  Account created — now verify the phone (which links it to this account)
-      router.replace({
-        pathname: '/(auth)/phone-verify',
-        params: { phone, flow: 'signup' },
-      });
-    }
-  };
+      setFormError(null);
+
+      const phone = normalizePhoneNumber(draft.phone);
+
+      // Prevent the tab layout from interrupting
+      // email registration and OTP verification.
+      beginEmailSignup(phone);
+
+      try {
+        const success = await signUpWithEmail(
+          {
+            firstName: draft.firstName.trim(),
+            middleName: draft.middleName.trim(),
+            lastName: draft.lastName.trim(),
+            suffix: draft.suffix.trim(),
+          },
+          draft.email.trim(),
+          draft.password,
+          phone
+        );
+
+        if (!success) {
+          finishEmailSignup();
+          return;
+        }
+
+        // Profile and legal records are now saved.
+        draft.reset();
+        setTermsAccepted(false);
+        setPrivacyAcknowledged(false);
+
+        // Consent batch has finished; OTP is now the only signup destination.
+        beginPhoneVerification();
+        router.replace({
+          pathname: '/(auth)/phone-verify',
+          params: { phone, flow: 'signup' },
+        });
+      } catch (caught) {
+        finishEmailSignup();
+
+        console.error(
+          '[SIGNUP] Unexpected registration error:',
+          caught
+        );
+
+        setFormError(
+          'Unable to complete registration. Please try again.'
+        );
+      }
+    };
 
   const handleGoogle = async () => {
     clearMessages();
     const result = await signInWithGoogle();
-
+    
     if (result === 'LINK_PROMPT') {
       Alert.alert(
         'Account Exists',
@@ -134,11 +184,14 @@ export default function SignupScreen() {
   };
 
   const canSubmit =
-    Boolean(draft.name.trim()) &&
+    Boolean(draft.firstName.trim()) &&
+    Boolean(draft.lastName.trim()) &&
     Boolean(draft.email.trim()) &&
     Boolean(draft.password) &&
     Boolean(draft.confirmPassword) &&
     Boolean(draft.phone) &&
+    termsAccepted &&
+    privacyAcknowledged &&
     !isLoading;
 
   return (
@@ -150,14 +203,57 @@ export default function SignupScreen() {
         </View>
 
         <View style={styles.form}>
-          <AuthTextField
-            value={draft.name}
-            onChangeText={(val) => { draft.setField('name', val); clearMessages(); }}
-            placeholder="Full name"
-            leftIcon="user"
-            autoCapitalize="words"
-            editable={!isLoading}
-          />
+        {/* First Name - Required */}
+        <AuthTextField
+          value={draft.firstName}
+          onChangeText={(val) => {
+            draft.setField('firstName', val);
+            clearMessages();
+          }}
+          placeholder="First Name *"
+          leftIcon="user"
+          autoCapitalize="words"
+          editable={!isLoading}
+        />
+
+        {/* Middle Name - Optional */}
+        <AuthTextField
+          value={draft.middleName}
+          onChangeText={(val) => {
+            draft.setField('middleName', val);
+            clearMessages();
+          }}
+          placeholder="Middle Name (Optional)"
+          leftIcon="user"
+          autoCapitalize="words"
+          editable={!isLoading}
+        />
+
+        {/* Last Name - Required */}
+        <AuthTextField
+          value={draft.lastName}
+          onChangeText={(val) => {
+            draft.setField('lastName', val);
+            clearMessages();
+          }}
+          placeholder="Last Name *"
+          leftIcon="user"
+          autoCapitalize="words"
+          editable={!isLoading}
+        />
+
+        {/* Suffix - Optional */}
+        <AuthTextField
+          value={draft.suffix}
+          onChangeText={(val) => {
+            draft.setField('suffix', val);
+            clearMessages();
+          }}
+          placeholder="Suffix (Optional, e.g. Jr.)"
+          leftIcon="user"
+          autoCapitalize="words"
+          editable={!isLoading}
+        />
 
           <AuthTextField
             value={draft.email}
@@ -200,6 +296,37 @@ export default function SignupScreen() {
             We’ll send a verification code to this number after you create your account.
           </Text>
 
+        {/* Terms acceptance */}
+          <View style={styles.legalRow}>
+            <TouchableOpacity accessibilityRole="checkbox" accessibilityState={{ checked: termsAccepted }}
+              onPress={() => setTermsAccepted(!termsAccepted)} style={styles.checkbox}>
+              <Feather name={termsAccepted ? 'check-square' : 'square'} size={22} color={Colors.darkGreen}/>
+            </TouchableOpacity>
+
+            <View style={styles.legalTextWrap}>
+              <Text style={styles.legalText}>I agree to the{' '}</Text>
+
+              <TouchableOpacity onPress={() => router.push('/legal/terms')}>
+                <Text style={styles.legalLink}>Terms and Conditions</Text>
+              </TouchableOpacity>
+            </View>
+          </View>
+
+          {/* Privacy acknowledgment */}
+          <View style={styles.legalRow}>
+            <TouchableOpacity accessibilityRole="checkbox" accessibilityState={{ checked: privacyAcknowledged }}
+              onPress={() => setPrivacyAcknowledged(!privacyAcknowledged)}style={styles.checkbox} >
+              <Feather name={ privacyAcknowledged ? 'check-square': 'square'}size={22}color={Colors.darkGreen} />
+            </TouchableOpacity>
+
+            <View style={styles.legalTextWrap}>
+              <Text style={styles.legalText}> I acknowledge that I have read the{' '} </Text>
+
+              <TouchableOpacity onPress={() => router.push('/legal/privacy')}>
+                <Text style={styles.legalLink}> Privacy Notice</Text>
+              </TouchableOpacity>
+            </View>
+          </View>
           {formError && <Text style={styles.error}>{formError}</Text>}
           {error && <Text style={styles.error}>{error}</Text>}
         </View>
@@ -231,7 +358,7 @@ const styles = StyleSheet.create({
   content: {
     flexGrow: 1,
     paddingHorizontal: 24,
-    paddingTop: 56,
+    paddingTop: 30,
     paddingBottom: 32,
   },
   logoWrap: {
@@ -257,7 +384,7 @@ const styles = StyleSheet.create({
     fontSize: 12,
     color: Colors.black,
     opacity: 0.7,
-    marginBottom: 18,
+    marginBottom: 5,
   },
   error: {
     color: Colors.errorRed,
@@ -265,21 +392,22 @@ const styles = StyleSheet.create({
     textAlign: 'center',
     marginBottom: 12,
   },
+  
   dividerWrap: {
-    width: '100%',
-    maxWidth: 340,
+    fontSize: 8,
     alignSelf: 'center',
   },
+
   googleWrap: {
     alignSelf: 'center',
     width: 327,
     height: 40.7,
-    marginBottom: 1,
+    marginBottom: 8,
   },
   footer: {
     flexDirection: 'row',
     justifyContent: 'center',
-    marginTop: 8,
+    marginTop: 12,
   },
   footerText: {
     fontSize: 13,
@@ -289,5 +417,38 @@ const styles = StyleSheet.create({
     fontSize: 13,
     color: '#4285F4',
     fontWeight: '600',
+  },
+
+  legalRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    marginBottom: 3,
+    gap: 10,
+  },
+
+  checkbox: {
+    paddingVertical: 3,
+    paddingRight: 4,
+  },
+
+  legalTextWrap: {
+    flex: 1,
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    alignItems: 'center',
+  },
+
+  legalText: {
+    fontSize: 12,
+    lineHeight: 15,
+    color: Colors.black,
+  },
+
+  legalLink: {
+    fontSize: 12,
+    lineHeight: 15,
+    color: Colors.darkGreen,
+    fontWeight: '700',
+    textDecorationLine: 'underline',
   },
 });

@@ -6,15 +6,16 @@ import { useAuth } from '../../src/hooks/useAuth';
 import { AuthTextField } from '../../src/components/auth/AuthTextField';
 import { RoadButton } from '../../src/components/ui/RoadButton';
 import { isValidPhoneNumber, normalizePhoneNumber } from '../../src/utils/phone';
+import { useRegistrationFlowStore } from '../../src/store/useRegistrationFlowStore';
 import { Colors } from '../../src/theme/colors';
 
 const VERIFICATION_CODE_LENGTH = 6;
 
 export default function PhoneVerifyScreen() {
   const router = useRouter();
-
+  const finishEmailSignup = useRegistrationFlowStore((state) => state.finishEmailSignup);
   const { phone: paramPhone, flow } = useLocalSearchParams<{ phone?: string; flow?: string }>();
- const isLinkFlow = flow === 'signup' || flow === 'link' || flow === 'profile';
+  const isLinkFlow = flow === 'signup' || flow === 'link' || flow === 'profile';
 
   const { requestPhoneCode, requestLinkPhoneCode, confirmPhoneCode, linkPhone, error, clearError, isLoading } = useAuth();
 
@@ -90,15 +91,17 @@ const id = isLinkFlow
     if (error) clearError();
 
     if (isLinkFlow) {
-      // ✅ LINK the phone to the already-created email/password account.
+      // LINK the phone to the already-created email/password account.
       const success = await linkPhone(verificationId, code, normalizePhoneNumber(phone));
       if (success) {
+        finishEmailSignup();
         router.replace('/(tabs)/map');
       }
     } else {
       // Existing phone-login flow
       const success = await confirmPhoneCode(verificationId, code, false);
       if (success) {
+        finishEmailSignup();
         router.replace('/(tabs)/map');
       }
     }
@@ -116,6 +119,7 @@ const id = isLinkFlow
   const handleBackOrSkip = () => {
     if (isLinkFlow) {
       // Account is already created; they can verify later from settings.
+      finishEmailSignup();
       router.replace('/(tabs)/map');
     } else {
       router.back();

@@ -9,7 +9,7 @@ import { getDirections } from '../../services/directionService';
 import { updateTrip } from '../../services/tripService'; // ✅ Import updateTrip
 import { useTripDraftStore } from '../../store/useTripDraftStore';
 import { Colors } from '../../theme/colors';
-import { MAX_TRIP_STOPOVERS } from '../../constants/tripLimits';
+import {TRIP_LIMITS } from '../../constants/tripLimits';
 // ... (Interface Props remains the same)
 interface Props {
   meetingPoint: LocationPoint | null;
@@ -187,7 +187,7 @@ export function SetLocationsSheet({
       </TouchableOpacity>
 
       <Text style={styles.stopoverCounter}>
-        {stopovers.length}/{MAX_TRIP_STOPOVERS} stopovers
+        {stopovers.length}/{TRIP_LIMITS.MAX_STOPOVERS} stopovers
       </Text>
 
       </ScrollView>

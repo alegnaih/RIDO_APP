@@ -25,7 +25,7 @@ module.exports = ({ config }) => ({  ...config,
       NSSpeechSynthesizerUsageDescription: 'RIDO speaks route guidance and safety alerts so you can keep your eyes on the road.',
       NSPhotoLibraryAddUsageDescription: 'RIDO saves checkpoint photos to your photo library.',
       NSPhotoLibraryUsageDescription: 'RIDO accesses your photo library to let you select check-in images.',
-      UIBackgroundModes: ['location', 'processing', 'audio'],
+      //UIBackgroundModes: ['location', 'processing', 'audio'],
       UIViewControllerBasedStatusBarAppearance: false
     }
   },
@@ -46,13 +46,13 @@ module.exports = ({ config }) => ({  ...config,
       'android.permission.ACCESS_NETWORK_STATE',
       'android.permission.INTERNET',
       'android.permission.READ_EXTERNAL_STORAGE',
-      'android.permission.WRITE_EXTERNAL_STORAGE',
-      'android.permission.SEND_SMS',
-      'android.permission.RECEIVE_SMS',
-      'android.permission.READ_SMS',
+      //'android.permission.WRITE_EXTERNAL_STORAGE',
+      //'android.permission.SEND_SMS',
+      //'android.permission.RECEIVE_SMS',
+      //'android.permission.READ_SMS',
       'android.permission.FOREGROUND_SERVICE',
       'android.permission.FOREGROUND_SERVICE_LOCATION',
-      'android.permission.RECORD_AUDIO'
+      //'android.permission.RECORD_AUDIO'
     ]
   },
   web: {
@@ -66,16 +66,20 @@ module.exports = ({ config }) => ({  ...config,
     [
       'expo-location',
       {
-        locationAlwaysAndWhenInUsePermission: 'RIDO uses your location for convoy tracking and route deviation alerts.',
-        locationAlwaysPermission: 'Background location keeps convoy coordination active during tours.',
-        locationWhenInUsePermission: 'RIDO uses your location to show your position on the shared convoy map.'
+        isAndroidBackgroundLocationEnabled: false,
+        isAndroidForegroundServiceEnabled: false,
+        isIosBackgroundLocationEnabled: false,
+
+        locationWhenInUsePermission:
+          'RIDO uses your location to show your position on the shared convoy map and support rider safety features.'
       }
     ],
     [
       'expo-camera',
       {
-        cameraPermission: 'RIDO needs your camera to capture checkpoint arrival photos.',
-        microphonePermission: 'Required for speech synthesis during navigation alerts.'
+        cameraPermission:
+          'RIDO uses your camera to capture checkpoint and ride photos.',
+        recordAudioAndroid: false
       }
     ],
     [
@@ -86,7 +90,16 @@ module.exports = ({ config }) => ({  ...config,
         imageWidth: 1
       }
     ],
-    'expo-image-picker',
+    [
+      'expo-image-picker',
+      {
+        photosPermission:
+          'RIDO allows you to select photos for checkpoint and ride documentation.',
+        cameraPermission:
+          'RIDO uses your camera to capture checkpoint and ride photos.',
+        microphonePermission: false
+      }
+    ],    
     '@react-native-firebase/app',
     '@react-native-firebase/auth',
     '@react-native-google-signin/google-signin',

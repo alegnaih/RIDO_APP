@@ -1,9 +1,12 @@
 // app/(tabs)/my-trips.tsx
 import React, { useEffect, useState, useRef } from 'react';
+import { Linking } from 'react-native';
+import * as Location from 'expo-location';
+import { LocationPermissionModal } from '../../src/components/ui/LocationPermissionModal';
 import { View, Text, StyleSheet, TouchableOpacity, ActivityIndicator, SectionList, Modal } from 'react-native';
 import Swipeable, {type SwipeableMethods,} from 'react-native-gesture-handler/ReanimatedSwipeable';
 import { useRouter } from 'expo-router';
-import { getFirestore, collection, query, where, onSnapshot } from '@react-native-firebase/firestore';
+import { useMemberTrips } from '../../src/hooks/useMemberTrips';
 import { Feather, MaterialCommunityIcons } from '@expo/vector-icons';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { CustomNotice } from '../../src/components/ui/CustomNotice';
@@ -23,8 +26,10 @@ export default function MyTripsScreen() {
   const insets = useSafeAreaInsets();
   const { user } = useAuth();
   const [showVerifyNotice, setShowVerifyNotice] = useState(false);
+  const [showLocationModal, setShowLocationModal] = useState(false);
+  const [locationLoading, setLocationLoading] = useState(false);
+  const [canAskAgain, setCanAskAgain] = useState(true);
   const [sections, setSections] = useState<TripSection[]>([]);
-  const [loading, setLoading] = useState(true);
   const [isSyncReady, setIsSyncReady] = useState(isTimeSynced());
 
   const [tripToDelete, setTripToDelete] = useState<Trip | null>(null);
@@ -62,63 +67,43 @@ export default function MyTripsScreen() {
     return () => clearInterval(interval);
   }, [isSyncReady]);
 
+  const { trips: memberTrips, loading: tripsLoading, error: tripsError } = useMemberTrips(
+    isSyncReady ? user?.uid : undefined
+  );
+
   useEffect(() => {
-    if (!user?.uid) return;
-    if (!isSyncReady) return; 
+    const ongoing: Trip[] = [];
+    const upcoming: Trip[] = [];
+    const completed: Trip[] = [];
+    const now = getTrustedTime();
 
-    const db = getFirestore();
-    const q = query(collection(db, 'trips'), where('members', 'array-contains', user.uid));
+    for (const trip of memberTrips) {
+      const tripDate = trip.scheduledAt?.toDate()?.getTime() || 0;
+      const durationSecs = trip.routeLegDurations?.reduce((a, b) => a + b, 0) || 0;
+      const endTime = tripDate + durationSecs * 1000;
+      if (trip.status === 'active') ongoing.push(trip);
+      else if (trip.status === 'completed' || trip.status === 'cancelled') completed.push(trip);
+      else if (trip.status === 'planned') {
+        if (now >= endTime) completed.push(trip);
+        else if (now >= tripDate) ongoing.push(trip);
+        else upcoming.push(trip);
+      }
+    }
 
-    const unsubscribe = onSnapshot(q, (snapshot) => {
-      const ongoing: Trip[] = [];
-      const upcoming: Trip[] = [];
-      const completed: Trip[] = [];
-      const now = getTrustedTime();
+    const time = (t: Trip) => t.scheduledAt?.toDate()?.getTime() || 0;
+    ongoing.sort((a, b) => time(a) - time(b));
+    upcoming.sort((a, b) => time(a) - time(b));
+    completed.sort((a, b) => time(b) - time(a));
+    const next: TripSection[] = [];
+    if (ongoing.length) next.push({ title: 'Ongoing', data: ongoing });
+    if (upcoming.length) next.push({ title: 'Upcoming', data: upcoming });
+    if (completed.length) next.push({ title: 'Completed', data: completed });
+    setSections(next);
+  }, [memberTrips]);
 
-      snapshot.forEach((doc) => {
-        const trip = { id: doc.id, ...doc.data() } as Trip;
-        const tripDate = trip.scheduledAt?.toDate()?.getTime() || 0;
-
-        // ✅ Calculate End Time: Start Time + Drive Duration (No buffer)
-        const durationSecs = trip.routeLegDurations?.reduce((a: number, b: number) => a + b, 0) || 0;
-        const durationMs = durationSecs * 1000;
-        const endTime = tripDate + durationMs;
-
-        if (trip.status === 'active') {
-          ongoing.push(trip);
-        } else if (trip.status === 'completed' || trip.status === 'cancelled') {
-          completed.push(trip);
-        } else if (trip.status === 'planned' || !trip.status) {
-          
-          if (now >= endTime) {
-            completed.push(trip);
-          } else if (now >= tripDate && now < endTime) {
-            ongoing.push(trip);
-          } else {
-            upcoming.push(trip);
-          }
-
-        }
-      });
-
-      ongoing.sort((a, b) => (a.scheduledAt?.toDate()?.getTime() || 0) - (b.scheduledAt?.toDate()?.getTime() || 0));
-      upcoming.sort((a, b) => (a.scheduledAt?.toDate()?.getTime() || 0) - (b.scheduledAt?.toDate()?.getTime() || 0));
-      completed.sort((a, b) => (b.scheduledAt?.toDate()?.getTime() || 0) - (a.scheduledAt?.toDate()?.getTime() || 0));
-
-      const newSections: TripSection[] = [];
-      if (ongoing.length > 0) newSections.push({ title: 'Ongoing', data: ongoing });
-      if (upcoming.length > 0) newSections.push({ title: 'Upcoming', data: upcoming });
-      if (completed.length > 0) newSections.push({ title: 'Completed', data: completed });
-
-      setSections(newSections);
-      setLoading(false);
-    }, (error) => {
-      console.error("Error fetching trips:", error);
-      setLoading(false);
-    });
-
-    return () => unsubscribe();
-  }, [user?.uid, isSyncReady]);
+  useEffect(() => {
+    if (tripsError) console.error('Error fetching member trips:', tripsError);
+  }, [tripsError]);
 
   const handleDeleteConfirm = async () => {
     if (!tripToDelete) return;
@@ -136,15 +121,81 @@ export default function MyTripsScreen() {
     }
   };
 
-  const handleCreateTrip = () => {
+
+  const handleCreateTrip = async () => {
     if (!user?.phone) {
       setShowVerifyNotice(true);
       return;
     }
-    router.push('/create-trip');
+
+    try {
+      const permission =
+        await Location.getForegroundPermissionsAsync();
+
+      if (permission.granted) {
+        router.push('/create-trip');
+        return;
+      }
+
+      setCanAskAgain(permission.canAskAgain);
+      setShowLocationModal(true);
+    } catch (error) {
+      console.error(
+        'Failed to check location permission:',
+        error
+      );
+
+      // Do not navigate until permission is verified.
+      setCanAskAgain(true);
+      setShowLocationModal(true);
+    }
   };
 
-  if (loading || !isSyncReady) {
+  const handleAllowLocation = async () => {
+    if (locationLoading) return;
+
+    setLocationLoading(true);
+
+    try {
+      const existing =
+        await Location.getForegroundPermissionsAsync();
+
+      if (existing.granted) {
+        setShowLocationModal(false);
+        router.push('/create-trip');
+        return;
+      }
+
+      if (!existing.canAskAgain) {
+        setShowLocationModal(false);
+        await Linking.openSettings();
+        return;
+      }
+
+      // Close the RIDO modal before Android's prompt.
+      setShowLocationModal(false);
+
+      const result =
+        await Location.requestForegroundPermissionsAsync();
+
+      setCanAskAgain(result.canAskAgain);
+
+      if (result.granted) {
+        router.push('/create-trip');
+      }
+      // If denied, remain on My Trips.
+      // The user can try Create Trip again later.
+    } catch (error) {
+      console.error(
+        'Failed to request location permission:',
+        error
+      );
+    } finally {
+      setLocationLoading(false);
+    }
+  };
+
+  if (tripsLoading || !isSyncReady) {
     return (
       <View style={styles.center}>
         <ActivityIndicator size="large" color={Colors.darkGreen} />
@@ -294,7 +345,10 @@ export default function MyTripsScreen() {
               router.push('/(tabs)/profile');
             }}
           />
-          
+      <LocationPermissionModal visible={showLocationModal} canAskAgain={canAskAgain}
+            loading={locationLoading} onAllow={() => { void handleAllowLocation(); }} 
+            onNotNow={() => { setShowLocationModal(false);}}/>
+
       <Modal visible={!!tripToDelete} transparent animationType="fade">
         <View style={styles.modalOverlay}>
           <View style={styles.modalContent}>

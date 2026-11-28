@@ -1,25 +1,21 @@
-// src/services/tripService.ts
-import {
-  addDoc,
-  collection,
-  getDoc,
-  getFirestore,
-  serverTimestamp,
-  Timestamp,
-  updateDoc,
-  doc,
-  query,
-  where,
-  getDocs,
-  deleteDoc,
-  runTransaction,
-} from '@react-native-firebase/firestore';
+
+import { collection, getDoc, getFirestore, serverTimestamp, Timestamp, updateDoc, doc,
+  query, where, getDocs, runTransaction, collectionGroup,} from '@react-native-firebase/firestore';
 import { getAuth } from '@react-native-firebase/auth';
-import { Trip, LocationPoint, Stopover } from '../types/trips'; 
+import {Trip, LocationPoint, Stopover,} from '../types/trips';
 import { generateShareCode } from '../utils/shareCode';
 import { getTrustedDate } from '../utils/time';
+import { TRIP_LIMITS, MAX_TRIP_NAME_LENGTH, MAX_TRIP_DESCRIPTION_LENGTH,} from '../constants/tripLimits';
 
-const tripsRef = collection(getFirestore(), 'trips');
+const db = getFirestore();
+const tripsRef = collection(db, 'trips');
+
+const SIX_HOURS_MS =
+  TRIP_LIMITS.SCHEDULE_CLASH_HOURS * 60 * 60 * 1000;
+
+// ==========================================
+// TYPES
+// ==========================================
 
 export interface CreateTripPayload {
   title: string;
@@ -29,72 +25,266 @@ export interface CreateTripPayload {
   endPoint: LocationPoint;
   stopovers: Omit<Stopover, 'id'>[];
   strayThreshold: number;
-  description?: string | null;      
-  routeGeometry?: any | null;      
-  totalDistance?: string | null;   
+  description?: string | null;
+  routeGeometry?: any | null;
+  totalDistance?: string | null;
   routeLegDistances?: string[] | null;
   routeLegDurations?: number[] | null;
-  creatorName?: string | null; 
 }
 
-export async function createTrip(payload: CreateTripPayload): Promise<Trip> {
+// ==========================================
+// VALIDATION HELPERS
+// ==========================================
+
+function validateStopovers(
+  stopovers: unknown
+): void {
+  if (!Array.isArray(stopovers)) {
+    throw new Error('Invalid stopover data.');
+  }
+
+  if (
+    stopovers.length > TRIP_LIMITS.MAX_STOPOVERS
+  ) {
+    throw new Error(
+      `A trip can only have a maximum of ${TRIP_LIMITS.MAX_STOPOVERS} stopovers.`
+    );
+  }
+}
+
+function validateTripText(
+  title: string,
+  description: string
+): void {
+  if (
+    !title.trim() ||
+    title.trim().length > MAX_TRIP_NAME_LENGTH
+  ) {
+    throw new Error(
+      `Trip name must contain 1–${MAX_TRIP_NAME_LENGTH} characters.`
+    );
+  }
+
+  if (
+    description.trim().length >
+    MAX_TRIP_DESCRIPTION_LENGTH
+  ) {
+    throw new Error(
+      `Trip description cannot exceed ${MAX_TRIP_DESCRIPTION_LENGTH} characters.`
+    );
+  }
+}
+
+function validateTripUpdates(
+  updates: Record<string, any>
+): void {
+  // Prevent accidental modification of
+  // membership, ownership, and system fields.
+  const allowedFields = new Set([
+    'title',
+    'description',
+    'scheduledAt',
+    'startTime',
+    'meetingPoint',
+    'startPoint',
+    'endPoint',
+    'stopovers',
+    'strayThreshold',
+    'routeGeometry',
+    'routeLegDistances',
+    'routeLegDurations',
+    'totalDistance',
+    'inviteLink',
+  ]);
+
+  const invalidFields = Object.keys(updates).filter(
+    (field) => !allowedFields.has(field)
+  );
+
+  if (invalidFields.length > 0) {
+    throw new Error(
+      `Unsupported trip update fields: ${invalidFields.join(', ')}`
+    );
+  }
+
+  if ('stopovers' in updates) {
+    validateStopovers(updates.stopovers);
+  }
+
+  if ('title' in updates) {
+    if (typeof updates.title !== 'string') {
+      throw new Error('Invalid trip name.');
+    }
+
+    if (
+      !updates.title.trim() ||
+      updates.title.trim().length >
+        MAX_TRIP_NAME_LENGTH
+    ) {
+      throw new Error('Invalid trip name length.');
+    }
+  }
+
+  if ('description' in updates) {
+    if (typeof updates.description !== 'string') {
+      throw new Error('Invalid trip description.');
+    }
+
+    if (
+      updates.description.trim().length >
+      MAX_TRIP_DESCRIPTION_LENGTH
+    ) {
+      throw new Error(
+        'Trip description exceeds the maximum length.'
+      );
+    }
+  }
+}
+
+// ==========================================
+// CREATE TRIP
+// ==========================================
+
+export async function createTrip(
+  payload: CreateTripPayload
+): Promise<Trip> {
   const user = getAuth().currentUser;
-  if (!user) throw new Error('User not authenticated');
+
+  if (!user) {
+    throw new Error('User not authenticated.');
+  }
+
+  validateTripText(
+    payload.title,
+    payload.description || ''
+  );
+
+  validateStopovers(payload.stopovers);
+
+  if (!payload.meetingPoint || !payload.endPoint) {
+    throw new Error(
+      'Meeting point and destination are required.'
+    );
+  }
+
+  if (
+    !payload.scheduledAt ||
+    payload.scheduledAt.getTime() <=
+      getTrustedDate().getTime()
+  ) {
+    throw new Error(
+      'Please select a valid future departure date.'
+    );
+  }
 
   const shareCode = generateShareCode();
-  const now = serverTimestamp();
 
-  const stopovers: Stopover[] = payload.stopovers.map((s, idx) => ({
-    id: `${Date.now()}-${idx}`,
-    name: s.name,
-    location: s.location,
-    order: idx,
-    isFromSearch: s.isFromSearch ?? false,
-  }));
+  // Generate the document reference before writing.
+  const tripRef = doc(tripsRef);
 
-  const docRef = await addDoc(tripsRef, {
+  const inviteLink =
+    `https://rido.app/join/${shareCode}`;
+
+  const stopovers: Stopover[] =
+    payload.stopovers.map((stopover, index) => ({
+      id: `${Date.now()}-${index}`,
+      name: stopover.name,
+      location: stopover.location,
+      order: index,
+      isFromSearch:
+        stopover.isFromSearch ?? false,
+    }));
+
+  // Create trip and leader membership atomically.
+  await runTransaction(db, async (transaction) => {
+    transaction.set(tripRef, {
     shareCode,
+
     title: payload.title.trim(),
-    description: payload.description || '',
+    description:
+      (payload.description || '').trim(),
+
     createdBy: user.uid,
-    createdByName: payload.creatorName || user.displayName || 'Leader',
-    createdAt: now,
-    updatedAt: now,
-    status: 'planned',
-    scheduledAt: payload.scheduledAt
-      ? Timestamp.fromDate(payload.scheduledAt)
-      : null,
-    startTime: payload.startTime || null,
-    meetingPoint: payload.meetingPoint,
-    startPoint: payload.meetingPoint,          
-    endPoint: payload.endPoint,
-    stopovers,
-    members: [user.uid],
-    memberCount: 1,
-    maxMembers: 150,
-    isPublic: true,
-    strayThreshold: payload.strayThreshold || 50,
-    routeGeometry: payload.routeGeometry ? JSON.stringify(payload.routeGeometry) : null,
-    totalDistance: payload.totalDistance || null, 
-    routeLegDistances: payload.routeLegDistances || [],
-    routeLegDurations: payload.routeLegDurations || [],
-  });
-
-  const inviteLink = `https://rido.app/join/${shareCode}`;
-  await updateDoc(docRef, { inviteLink });
-
-  const snap = await getDoc(docRef);
-  return { id: snap.id, ...snap.data() } as Trip;
-}
-
-export async function updateTrip(tripId: string, updates: Record<string, any>): Promise<void> {
-  const db = getFirestore();
-  await updateDoc(doc(db, 'trips', tripId), {
-    ...updates,
+    createdAt: serverTimestamp(),
     updatedAt: serverTimestamp(),
+
+    status: 'planned',
+
+    scheduledAt: Timestamp.fromDate(payload.scheduledAt!),
+
+    startTime: payload.startTime || null,
+
+    meetingPoint: payload.meetingPoint,
+    startPoint: payload.meetingPoint,
+    endPoint: payload.endPoint,
+
+    stopovers,
+
+    memberCount: 1,
+
+    maxMembers: TRIP_LIMITS.MAX_MEMBERS,
+
+    isPublic: true,
+
+    strayThreshold:
+      payload.strayThreshold || 50,
+
+    routeGeometry: payload.routeGeometry
+      ? typeof payload.routeGeometry === 'string'
+        ? payload.routeGeometry
+        : JSON.stringify(payload.routeGeometry)
+      : null,
+
+    totalDistance:
+      payload.totalDistance || null,
+
+    routeLegDistances:
+      payload.routeLegDistances || [],
+
+    routeLegDurations:
+      payload.routeLegDurations || [],
+
+    inviteLink,
+    });
+
+    transaction.set(doc(db, 'trips', tripRef.id, 'members', user.uid), {
+      userId: user.uid,
+      role: 'leader',
+      status: 'active',
+      joinedAt: serverTimestamp(),
+    });
   });
+
+  const snapshot = await getDoc(tripRef);
+
+  return {
+    id: snapshot.id,
+    ...snapshot.data(),
+  } as Trip;
 }
 
+// ==========================================
+// UPDATE TRIP
+// ==========================================
+
+export async function updateTrip(
+  tripId: string,
+  updates: Record<string, any>
+): Promise<void> {
+  validateTripUpdates(updates);
+
+  await updateDoc(
+    doc(db, 'trips', tripId),
+    {
+      ...updates,
+      updatedAt: serverTimestamp(),
+    }
+  );
+}
+
+// ==========================================
+// JOIN TRIP BY CODE
+// ==========================================
 
 export async function joinTripByCode(
   shareCode: string
@@ -102,17 +292,26 @@ export async function joinTripByCode(
   const user = getAuth().currentUser;
 
   if (!user) {
-    throw new Error('You must be logged in to join a trip.');
+    throw new Error(
+      'You must be logged in to join a trip.'
+    );
   }
 
-  const db = getFirestore();
+  const normalizedCode =
+    shareCode.trim().toUpperCase();
 
-  const q = query(
+  if (!normalizedCode) {
+    throw new Error(
+      'Please enter a valid trip code.'
+    );
+  }
+
+  const tripQuery = query(
     tripsRef,
-    where('shareCode', '==', shareCode.toUpperCase())
+    where('shareCode', '==', normalizedCode)
   );
 
-  const snapshot = await getDocs(q);
+  const snapshot = await getDocs(tripQuery);
 
   if (snapshot.empty) {
     throw new Error(
@@ -121,236 +320,242 @@ export async function joinTripByCode(
   }
 
   const tripDoc = snapshot.docs[0];
-  const tripRef = doc(db, 'trips', tripDoc.id);
 
-  // Preserve RIDO's existing six-hour schedule clash rule.
-  // This is a preliminary check. It is not an atomic
-  // guarantee across multiple different trip documents.
+  const tripRef = doc(
+    db,
+    'trips',
+    tripDoc.id
+  );
+
+  // Check active memberships across all trips (requires a collection-group index).
   const initialTrip = tripDoc.data() as Trip;
-
   if (initialTrip.scheduledAt) {
-    const userTripsQuery = query(
-      tripsRef,
-      where('members', 'array-contains', user.uid)
-    );
+    const memberships = await getDocs(query(
+      collectionGroup(db, 'members'),
+      where('userId', '==', user.uid),
+      where('status', '==', 'active')
+    ));
+    const candidateTime = initialTrip.scheduledAt.toDate().getTime();
+    for (const membership of memberships.docs) {
+      const otherTripRef = membership.ref.parent.parent;
+      if (!otherTripRef || otherTripRef.id === tripDoc.id) continue;
+      const otherSnapshot = await getDoc(otherTripRef);
+      if (!otherSnapshot.exists()) continue;
+      const other = otherSnapshot.data() as Trip;
+      if (other.status === 'completed' || other.status === 'cancelled' || !other.scheduledAt) continue;
+      if (Math.abs(candidateTime - other.scheduledAt.toDate().getTime()) < SIX_HOURS_MS) {
+        throw new Error('SCHEDULE_CLASH');
+      }
+    }
+  }
 
-    const userTripsSnapshot = await getDocs(userTripsQuery);
-    const newTripTime =
-      initialTrip.scheduledAt.toDate().getTime();
+  // ========================================
+  // ATOMIC MEMBERSHIP UPDATE
+  // ========================================
 
-    const SIX_HOURS_MS = 6 * 60 * 60 * 1000;
+  return runTransaction(
+    db,
+    async (transaction) => {
+      const memberRef = doc(db, 'trips', tripDoc.id, 'members', user.uid);
+      const tripSnapshot = await transaction.get(tripRef);
+      const existingMemberSnapshot = await transaction.get(memberRef);
 
-    for (const existingDoc of userTripsSnapshot.docs) {
-      if (existingDoc.id === tripDoc.id) continue;
+      if (!tripSnapshot.exists()) {
+        throw new Error(
+          'This trip no longer exists.'
+        );
+      }
 
-      const existingTrip = existingDoc.data() as Trip;
+      const tripData =
+        tripSnapshot.data() as Trip;
+
+       if (existingMemberSnapshot.exists() && existingMemberSnapshot.data()?.status === 'active') {
+         throw new Error('You are already a member of this trip.');
+       }
 
       if (
-        existingTrip.status === 'completed' ||
-        existingTrip.status === 'cancelled'
+        tripData.status !== 'planned'
       ) {
-        continue;
+        throw new Error(
+          'This trip is no longer accepting members.'
+        );
       }
 
-      if (existingTrip.scheduledAt) {
-        const existingTripTime =
-          existingTrip.scheduledAt.toDate().getTime();
+      // ====================================
+      // JOIN CUTOFF
+      // ====================================
+
+      if (tripData.scheduledAt) {
+        const scheduledDate =
+          tripData.scheduledAt.toDate();
+
+        const diffMins =
+          (
+            scheduledDate.getTime() -
+            getTrustedDate().getTime()
+          ) / 60000;
+
+        if (diffMins <= 0) {
+          throw new Error(
+            'Unfortunately, the trip has already ended.'
+          );
+        }
 
         if (
-          Math.abs(newTripTime - existingTripTime) <
-          SIX_HOURS_MS
+          diffMins <=
+          TRIP_LIMITS.JOIN_CUTOFF_MINUTES
         ) {
-          throw new Error('SCHEDULE_CLASH');
+          throw new Error(
+            `Joining closes ${TRIP_LIMITS.JOIN_CUTOFF_MINUTES} minutes before departure.`
+          );
         }
       }
-    }
-  }
 
-  // Membership checks and updates happen atomically.
-  return runTransaction(db, async (transaction) => {
-    const tripSnapshot = await transaction.get(tripRef);
+      // ====================================
+      // MEMBER LIMIT
+      // ====================================
 
-    if (!tripSnapshot.exists()) {
-      throw new Error('This trip no longer exists.');
-    }
+      // Existing trips may still have
+      // maxMembers: 150.
+      // Never allow more than 100.
+      const configuredMax =
+        typeof tripData.maxMembers === 'number'
+          ? tripData.maxMembers
+          : TRIP_LIMITS.MAX_MEMBERS;
 
-    const tripData = tripSnapshot.data() as Trip;
-
-    const members: string[] = Array.isArray(tripData.members)
-      ? tripData.members
-      : [];
-
-    if (members.includes(user.uid)) {
-      throw new Error(
-        'You are already a member of this trip.'
+      const maxMembers = Math.min(
+        configuredMax,
+        TRIP_LIMITS.MAX_MEMBERS
       );
-    }
 
-    if (
-      tripData.status === 'completed' ||
-      tripData.status === 'cancelled'
-    ) {
-      throw new Error('This trip is already closed.');
-    }
-
-    if (tripData.scheduledAt) {
-      const scheduledDate =
-        tripData.scheduledAt.toDate();
-
-      const diffMins =
-        (scheduledDate.getTime() -
-          getTrustedDate().getTime()) / 60000;
-
-      if (diffMins <= 0) {
+      if (tripData.memberCount >= maxMembers) {
         throw new Error(
-          'Unfortunately, the trip has already ended.'
+          'This trip is already full.'
         );
       }
 
-      if (diffMins <= 15) {
-        throw new Error(
-          'Unfortunately, the trip is officially closed. The cut-off time is 15 minutes before departure.'
-        );
+       const newCount = tripData.memberCount + 1;
+       transaction.update(tripRef, {
+         memberCount: newCount,
+         updatedAt: serverTimestamp(),
+       });
+
+      if (existingMemberSnapshot.exists()) {
+        if (existingMemberSnapshot.data()?.status !== 'left') {
+          throw new Error('Membership already active.');
+        }
+        transaction.update(memberRef, { status: 'active', rejoinedAt: serverTimestamp() });
+      } else {
+        transaction.set(memberRef, {
+          userId: user.uid, role: 'member', status: 'active', joinedAt: serverTimestamp(),
+        });
       }
+
+      return {
+        ...tripData,
+        id: tripDoc.id,
+        memberCount: newCount,
+      };
     }
-
-    const maxMembers =
-      typeof tripData.maxMembers === 'number'
-        ? tripData.maxMembers
-        : 150;
-
-    if (members.length >= maxMembers) {
-      throw new Error('This trip is already full.');
-    }
-
-    const updatedMembers = [...members, user.uid];
-
-    transaction.update(tripRef, {
-      members: updatedMembers,
-      memberCount: updatedMembers.length,
-      updatedAt: serverTimestamp(),
-    });
-
-    return {
-      ...tripData,
-      id: tripDoc.id,
-      members: updatedMembers,
-      memberCount: updatedMembers.length,
-    };
-  });
+  );
 }
 
-export async function deleteTrip(tripId: string): Promise<void> {
-  const db = getFirestore();
-  await deleteDoc(doc(db, 'trips', tripId));
-}
-
-
-export async function leaveTrip(
-  tripId: string,
-  userId: string
-): Promise<void> {
-  const authUser = getAuth().currentUser;
-
-  if (!authUser || authUser.uid !== userId) {
-    throw new Error(
-      'You can only leave a trip using your own account.'
-    );
-  }
-
-  const db = getFirestore();
+// ==========================================
+// CANCEL TRIP (soft delete)
+// ==========================================
+export async function cancelTrip(tripId: string): Promise<void> {
+  const user = getAuth().currentUser;
+  if (!user) throw new Error('You must be logged in to cancel a trip.');
   const tripRef = doc(db, 'trips', tripId);
-
   await runTransaction(db, async (transaction) => {
-    const snapshot = await transaction.get(tripRef);
-
-    if (!snapshot.exists()) {
-      throw new Error('Trip not found.');
-    }
-
-    const tripData = snapshot.data() as Trip;
-    const members: string[] = Array.isArray(tripData.members)
-      ? tripData.members
-      : [];
-
-    if (!members.includes(userId)) {
-      throw new Error(
-        'You are no longer a member of this trip.'
-      );
-    }
-
-    // A leader must transfer leadership first.
-    if (tripData.createdBy === userId) {
-      throw new Error(
-        'Transfer leadership to another member before leaving.'
-      );
-    }
-
-    const updatedMembers = members.filter(
-      (memberId) => memberId !== userId
-    );
-
+    const snap = await transaction.get(tripRef);
+    if (!snap.exists()) throw new Error('Trip not found.');
+    const trip = snap.data() as Trip;
+    if (trip.createdBy !== user.uid) throw new Error('Only the leader can cancel this trip.');
+    if (trip.status !== 'planned') throw new Error('Only planned trips can be cancelled.');
     transaction.update(tripRef, {
-      members: updatedMembers,
-      memberCount: updatedMembers.length,
-      updatedAt: serverTimestamp(),
+      status: 'cancelled', cancelledBy: user.uid,
+      cancelledAt: serverTimestamp(), updatedAt: serverTimestamp(),
     });
   });
 }
 
+// Backward-compatible name for existing Delete Trip buttons.
+export async function deleteTrip(tripId: string): Promise<void> {
+  return cancelTrip(tripId);
+}
 
+// ==========================================
+// LEAVE TRIP (soft leave, preserve membership)
+// ==========================================
+export async function leaveTrip(tripId: string, userId: string): Promise<void> {
+  const user = getAuth().currentUser;
+  if (!user || user.uid !== userId) {
+    throw new Error('You can only leave a trip using your own account.');
+  }
+  const tripRef = doc(db, 'trips', tripId);
+  const memberRef = doc(db, 'trips', tripId, 'members', userId);
+  await runTransaction(db, async (transaction) => {
+    const tripSnap = await transaction.get(tripRef);
+    const memberSnap = await transaction.get(memberRef);
+    if (!tripSnap.exists()) throw new Error('Trip not found.');
+    const trip = tripSnap.data() as Trip;
+    if (trip.status !== 'planned') throw new Error('You cannot leave a trip that is not planned.');
+    if (trip.createdBy === userId) throw new Error('Transfer leadership before leaving.');
+     if (!memberSnap.exists() || memberSnap.data()?.status !== 'active') {
+       throw new Error('You are no longer an active member.');
+     }
+     if (trip.memberCount < 2) throw new Error('Invalid member count.');
+     transaction.update(tripRef, {
+       memberCount: trip.memberCount - 1,
+       updatedAt: serverTimestamp(),
+     });
+    transaction.update(memberRef, { status: 'left', leftAt: serverTimestamp() });
+  });
+}
+
+// ==========================================
+// TRANSFER LEADERSHIP: synchronize both roles
+// ==========================================
 
 export async function transferLeadership(
   tripId: string,
   newLeaderId: string,
-  newLeaderName: string
+  _newLeaderName: string // Kept for existing screen compatibility.
 ): Promise<void> {
   const authUser = getAuth().currentUser;
+  if (!authUser) throw new Error('You must be logged in to transfer leadership.');
 
-  if (!authUser) {
-    throw new Error(
-      'You must be logged in to transfer leadership.'
-    );
-  }
-
-  const db = getFirestore();
   const tripRef = doc(db, 'trips', tripId);
+  const oldLeaderRef = doc(db, 'trips', tripId, 'members', authUser.uid);
+  const newLeaderRef = doc(db, 'trips', tripId, 'members', newLeaderId);
 
   await runTransaction(db, async (transaction) => {
-    const snapshot = await transaction.get(tripRef);
-
-    if (!snapshot.exists()) {
-      throw new Error('Trip not found.');
-    }
-
-    const tripData = snapshot.data() as Trip;
-    const members: string[] = Array.isArray(tripData.members)
-      ? tripData.members
-      : [];
-
+    const tripSnapshot = await transaction.get(tripRef);
+    const oldLeaderSnapshot = await transaction.get(oldLeaderRef);
+    const newLeaderSnapshot = await transaction.get(newLeaderRef);
+    if (!tripSnapshot.exists()) throw new Error('Trip not found.');
+    const tripData = tripSnapshot.data() as Trip;
     if (tripData.createdBy !== authUser.uid) {
-      throw new Error(
-        'Only the current leader can transfer leadership.'
-      );
+      throw new Error('Only the current leader can transfer leadership.');
     }
-
-    if (newLeaderId === authUser.uid) {
-      throw new Error(
-        'Select another member as the new leader.'
-      );
+    if (newLeaderId === authUser.uid) throw new Error('Select another member as the new leader.');
+    if (!oldLeaderSnapshot.exists() || !newLeaderSnapshot.exists()) {
+      throw new Error('This trip needs membership migration before transferring leadership.');
     }
-
-    if (!members.includes(newLeaderId)) {
-      throw new Error(
-        'The selected rider is no longer a trip member.'
-      );
+    if (tripData.status !== 'planned') throw new Error('Leadership transfer is unavailable.');
+    if (oldLeaderSnapshot.data()?.role !== 'leader' ||
+        oldLeaderSnapshot.data()?.status !== 'active' ||
+        newLeaderSnapshot.data()?.role !== 'member' ||
+        newLeaderSnapshot.data()?.status !== 'active') {
+      throw new Error('Membership roles are inconsistent. Please contact an administrator.');
     }
 
     transaction.update(tripRef, {
       createdBy: newLeaderId,
-      createdByName: newLeaderName,
-      memberCount: members.length,
       updatedAt: serverTimestamp(),
     });
+    transaction.update(oldLeaderRef, { role: 'member' });
+    transaction.update(newLeaderRef, { role: 'leader' });
   });
 }

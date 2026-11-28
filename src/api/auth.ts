@@ -1,29 +1,19 @@
 // src/api/auth.ts
-import {
-  createUserWithEmailAndPassword,
-  signInWithEmailAndPassword,
-  signInWithCredential,
-  signInWithPhoneNumber,
-  signOut as firebaseSignOut,
-  GoogleAuthProvider,
-  PhoneAuthProvider,
-  getAuth,
-  sendPasswordResetEmail as firebaseSendPasswordResetEmail,
-  confirmPasswordReset,
-  ActionCodeSettings,
-  updateProfile,
-  fetchSignInMethodsForEmail,
-  linkWithCredential, 
-  verifyPhoneNumber
+import { createUserWithEmailAndPassword, signInWithEmailAndPassword, signInWithCredential, signInWithPhoneNumber,
+  signOut as firebaseSignOut, GoogleAuthProvider,PhoneAuthProvider,
+  sendPasswordResetEmail as firebaseSendPasswordResetEmail,updateProfile, fetchSignInMethodsForEmail,
+  linkWithCredential, verifyPhoneNumber
 } from '@react-native-firebase/auth';
 import { GoogleSignin } from '@react-native-google-signin/google-signin';
 import { getFirebaseAuth } from './firebase';
 import { fetchRiderProfile, RiderProfileUpdate, saveRiderProfile } from './profile';
 import { config } from '../constants/config';
 import { generateUniqueDisplayId } from '../utils/generateDisplayId';
+import { saveInitialRegistration } from '../api/registrationProfile';
+import { formatRiderName, RiderNameFields } from '../utils/formatRiderName';
+import { recordRegistrationAcknowledgements  } from './legal';
 
-export interface RegistrationInput {
-  name: string;
+export interface RegistrationInput extends RiderNameFields {
   email: string;
   password: string;
   phone: string;
@@ -37,38 +27,73 @@ function ensureGoogleSigninConfigured(): void {
   isGoogleSigninConfigured = true;
 }
 
-// ✅ Email Login doesn't create a new ID, so it doesn't need to return anything
+//  Email Login doesn't create a new ID, so it doesn't need to return anything
 export async function signInWithEmailPassword(email: string, password: string): Promise<void> {
   await signInWithEmailAndPassword(getFirebaseAuth(), email, password);
 }
 
-export async function registerWithEmailPassword(input: RegistrationInput): Promise<string> {
+
+
+export async function registerWithEmailPassword(
+  input: RegistrationInput
+): Promise<string> {
+  const fullName = formatRiderName(input);
+
   const credential = await createUserWithEmailAndPassword(
     getFirebaseAuth(),
-    input.email,
-    input.password,
+    input.email.trim().toLowerCase(),
+    input.password
   );
 
   try {
-    await updateProfile(credential.user, { displayName: input.name });
-    const displayId = await generateUniqueDisplayId();
-
-    await saveRiderProfile(credential.user.uid, {
-      name: input.name,
-      email: input.email,
-      phone: '',
-      displayId: displayId,
+    // Firebase Authentication display name
+    await updateProfile(credential.user, {
+      displayName: fullName,
     });
 
+    const displayId = await generateUniqueDisplayId();
+
+    // Save rider profile + legal acknowledgments
+    // atomically in one Firestore batch.
+    await saveInitialRegistration(
+      credential.user.uid,
+      {
+        firstName: input.firstName.trim(),
+        middleName: (input.middleName ?? '').trim(),
+        lastName: input.lastName.trim(),
+        suffix: (input.suffix ?? '').trim(),
+        name: fullName,
+        email: input.email.trim().toLowerCase(),
+        phone: '',
+        displayId,
+      }
+    );
+
+    // Registration succeeded.
     return displayId;
+
   } catch (error) {
-    // 🔥 ROLLBACK: Permanently delete the Auth user if Firestore fails
+    console.error(
+      '[RIDO REGISTRATION] Registration failed:',
+      error
+    );
+
+    // Roll back only the newly created Auth account.
     try {
       await credential.user.delete();
+
+      console.log(
+        '[RIDO REGISTRATION] New Auth account rolled back.'
+      );
     } catch (deleteError) {
-      console.error('Failed to rollback Auth user:', deleteError);
+      console.error(
+        '[RIDO REGISTRATION] Auth rollback failed:',
+        deleteError
+      );
     }
-    throw error; 
+
+    // Always propagate the original registration error.
+    throw error;
   }
 }
 
@@ -90,7 +115,7 @@ export async function signInWithGoogleAccount(forceLink: boolean = false): Promi
   if (!forceLink && email) {
     try {
       const methods = await fetchSignInMethodsForEmail(getFirebaseAuth(), email);
-      // ✅ Safety check: methods can be null in newer Firebase versions
+      //  Safety check: methods can be null in newer Firebase versions
       if (methods && methods.length > 0) {
         throw new Error('ACCOUNT_ALREADY_EXISTS');
       }
@@ -120,12 +145,13 @@ export async function signInWithGoogleAccount(forceLink: boolean = false): Promi
 
     return displayId;
   } catch (error) {
-    // 🔥 ROLLBACK: Permanently delete the Auth user if Firestore fails
-    try {
-      await firebaseUser.delete();
-    } catch (deleteError) {
-      console.error('Failed to rollback Google user:', deleteError);
-    }
+    console.error(
+      '[GOOGLE AUTH] Profile synchronization failed:',
+      error
+    );
+
+    // Never delete a Google account just because
+    // Firestore failed during sign-in.
     throw error;
   }
 }
