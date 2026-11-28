@@ -2,7 +2,10 @@
 import { create } from 'zustand';
 
 interface AuthDraft {
-  name: string;
+  firstName: string;
+  middleName?: string;
+  lastName: string;
+  suffix?: string;
   email: string;
   password: string;
   confirmPassword: string;
@@ -13,7 +16,10 @@ interface AuthDraft {
 }
 
 const initialState = {
-  name: '',
+  firstName: '',
+  middleName: '',
+  lastName: '',
+  suffix: '',
   email: '',
   password: '',
   confirmPassword: '',

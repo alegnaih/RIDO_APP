@@ -9,9 +9,8 @@ import { AuthDivider } from '../../src/components/auth/AuthDivider';
 import { RoadButton } from '../../src/components/ui/RoadButton';
 import { GoogleSigninButton } from '../../src/components/auth/GoogleSigninButton';
 import { isValidPhoneNumber, normalizePhoneNumber } from '../../src/utils/phone';
+import { validatePassword } from '../../src/utils/passwordPolicy';
 import { Colors } from '../../src/theme/colors';
-
-const MINIMUM_PASSWORD_LENGTH = 6;
 
 export default function SignupScreen() {
   const router = useRouter();
@@ -51,15 +50,18 @@ export default function SignupScreen() {
     if (badDomains.some((domain) => email.includes(domain))) {
       return 'Please check your email spelling.';
     }
+      
+    const passwordError = validatePassword(draft.password);
 
-    if (draft.password.length < MINIMUM_PASSWORD_LENGTH) {
-      return `Password must be at least ${MINIMUM_PASSWORD_LENGTH} characters.`;
+    if (passwordError) {
+      return passwordError;
     }
+
     if (draft.password !== draft.confirmPassword) {
       return 'Passwords do not match.';
     }
 
-    // ✅ In the new flow the phone is verified AFTER account creation,
+    // In the new flow the phone is verified AFTER account creation,
     // so we only validate that it's a well-formed number here.
     if (!isValidPhoneNumber(draft.phone)) {
       return 'Enter a valid mobile number, for example 09171234567.';
@@ -78,7 +80,10 @@ export default function SignupScreen() {
     setFormError(null);
     const phone = normalizePhoneNumber(draft.phone);
     const success = await signUpWithEmail(
-      draft.name.trim(),
+      draft.firstName.trim(),      
+      draft.middleName?.trim(),
+      draft.lastName.trim(),
+      draft.suffix?.trim(),
       draft.email.trim(),
       draft.password,
       phone,
@@ -86,7 +91,7 @@ export default function SignupScreen() {
 
     if (success) {
       draft.reset();
-      // ✅ Account created — now verify the phone (which links it to this account)
+      //  Account created — now verify the phone (which links it to this account)
       router.replace({
         pathname: '/(auth)/phone-verify',
         params: { phone, flow: 'signup' },
@@ -167,7 +172,7 @@ export default function SignupScreen() {
           <AuthTextField
             value={draft.password}
             onChangeText={(val) => { draft.setField('password', val); clearMessages(); }}
-            placeholder={`Password (min ${MINIMUM_PASSWORD_LENGTH} characters)`}
+            placeholder={`Password`}
             leftIcon="lock"
             isPassword
             editable={!isLoading}
