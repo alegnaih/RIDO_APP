@@ -75,3 +75,16 @@ export async function saveRiderProfile(uid: string, updates: RiderProfileUpdate)
     { merge: true },
   );
 }
+interface StoredRiderProfile {
+  name?: unknown;
+  firstName?: unknown;
+  middleName?: unknown;
+  lastName?: unknown;
+  suffix?: unknown;
+  email?: unknown;
+  phone?: unknown;
+  displayId?: unknown;
+  role?: unknown;
+  emergencyContact?: unknown;
+  status?: unknown;
+}

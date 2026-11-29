@@ -3,7 +3,7 @@ import React, { useEffect, useState, useRef } from 'react';
 import { Linking } from 'react-native';
 import * as Location from 'expo-location';
 import { LocationPermissionModal } from '../../src/components/ui/LocationPermissionModal';
-import { View, Text, StyleSheet, TouchableOpacity, ActivityIndicator, SectionList, Modal } from 'react-native';
+import { View, Text, StyleSheet, TouchableOpacity, ActivityIndicator, SectionList, Modal, ScrollView } from 'react-native';
 import Swipeable, {type SwipeableMethods,} from 'react-native-gesture-handler/ReanimatedSwipeable';
 import { useRouter } from 'expo-router';
 import { useMemberTrips } from '../../src/hooks/useMemberTrips';
@@ -15,6 +15,10 @@ import { Trip } from '../../src/types/trips';
 import { Colors } from '../../src/theme/colors';
 import { getTrustedTime, isTimeSynced } from '../../src/utils/time';
 import { deleteTrip } from '../../src/services/tripService';
+import { JoinTripModal } from '../../src/components/trip/JoinTripModal';
+
+type TripFilter = 'All' | 'Ongoing' | 'Upcoming' | 'Completed' | 'Cancelled';
+const TRIP_FILTERS: TripFilter[] = ['All', 'Ongoing', 'Upcoming', 'Completed', 'Cancelled'];
 
 interface TripSection {
   title: string;
@@ -26,10 +30,13 @@ export default function MyTripsScreen() {
   const insets = useSafeAreaInsets();
   const { user } = useAuth();
   const [showVerifyNotice, setShowVerifyNotice] = useState(false);
+  const [showTripActions, setShowTripActions] = useState(false);
+  const [showJoinModal, setShowJoinModal] = useState(false);
   const [showLocationModal, setShowLocationModal] = useState(false);
   const [locationLoading, setLocationLoading] = useState(false);
   const [canAskAgain, setCanAskAgain] = useState(true);
   const [sections, setSections] = useState<TripSection[]>([]);
+  const [selectedFilter, setSelectedFilter] = useState<TripFilter>('All');
   const [isSyncReady, setIsSyncReady] = useState(isTimeSynced());
 
   const [tripToDelete, setTripToDelete] = useState<Trip | null>(null);
@@ -75,6 +82,7 @@ export default function MyTripsScreen() {
     const ongoing: Trip[] = [];
     const upcoming: Trip[] = [];
     const completed: Trip[] = [];
+    const cancelled: Trip[] = [];
     const now = getTrustedTime();
 
     for (const trip of memberTrips) {
@@ -82,7 +90,8 @@ export default function MyTripsScreen() {
       const durationSecs = trip.routeLegDurations?.reduce((a, b) => a + b, 0) || 0;
       const endTime = tripDate + durationSecs * 1000;
       if (trip.status === 'active') ongoing.push(trip);
-      else if (trip.status === 'completed' || trip.status === 'cancelled') completed.push(trip);
+      else if (trip.status === 'cancelled') cancelled.push(trip);
+      else if (trip.status === 'completed') completed.push(trip);
       else if (trip.status === 'planned') {
         if (now >= endTime) completed.push(trip);
         else if (now >= tripDate) ongoing.push(trip);
@@ -94,10 +103,12 @@ export default function MyTripsScreen() {
     ongoing.sort((a, b) => time(a) - time(b));
     upcoming.sort((a, b) => time(a) - time(b));
     completed.sort((a, b) => time(b) - time(a));
+    cancelled.sort((a, b) => time(b) - time(a));
     const next: TripSection[] = [];
     if (ongoing.length) next.push({ title: 'Ongoing', data: ongoing });
     if (upcoming.length) next.push({ title: 'Upcoming', data: upcoming });
     if (completed.length) next.push({ title: 'Completed', data: completed });
+    if (cancelled.length) next.push({ title: 'Cancelled', data: cancelled });
     setSections(next);
   }, [memberTrips]);
 
@@ -203,22 +214,51 @@ export default function MyTripsScreen() {
     );
   }
 
-  const isEmpty = sections.length === 0;
+  const visibleSections = selectedFilter === 'All'
+    ? sections
+    : sections.filter(section => section.title === selectedFilter);
+  const isEmpty = visibleSections.length === 0;
 
   return (
     <View style={styles.container}>
       <SectionList
-        sections={sections}
+        sections={visibleSections}
         keyExtractor={(item) => item.id}
         contentContainerStyle={[styles.content, { paddingTop: insets.top + 20 }]}
         stickySectionHeadersEnabled={false}
         
         ListHeaderComponent={
-          <View style={styles.header}>
-            <Text style={styles.headerTitle}>My Trips</Text>
-            <TouchableOpacity style={styles.addBtn} onPress={handleCreateTrip}>
-              <Feather name="plus" size={20} color="#FFF" />
-            </TouchableOpacity>
+          <View>
+            <View style={styles.header}>
+              <Text style={styles.headerTitle}>My Trips</Text>
+              <TouchableOpacity style={styles.addBtn} onPress={() => setShowTripActions(true)}>
+                <Feather name="plus" size={20} color="#FFF" />
+              </TouchableOpacity>
+            </View>
+            <ScrollView
+              horizontal
+              showsHorizontalScrollIndicator={false}
+              contentContainerStyle={styles.filterRow}
+              style={styles.filterScroll}
+              accessibilityLabel="Filter trips by status"
+            >
+              {TRIP_FILTERS.map(filter => {
+                const selected = selectedFilter === filter;
+                return (
+                  <TouchableOpacity
+                    key={filter}
+                    onPress={() => setSelectedFilter(filter)}
+                    style={[styles.filterPill, selected && styles.filterPillSelected]}
+                    accessibilityRole="button"
+                    accessibilityState={{ selected }}
+                  >
+                    <Text style={[styles.filterText, selected && styles.filterTextSelected]}>
+                      {filter.toUpperCase()}
+                    </Text>
+                  </TouchableOpacity>
+                );
+              })}
+            </ScrollView>
           </View>
         }
 
@@ -226,11 +266,13 @@ export default function MyTripsScreen() {
           isEmpty ? (
             <View style={styles.emptyState}>
               <Feather name="map" size={48} color="#CCC" />
-              <Text style={styles.emptyText}>No trips yet</Text>
-              <Text style={styles.emptySub}>Create a trip to start riding with your convoy.</Text>
-              <TouchableOpacity style={styles.createBtn} onPress={handleCreateTrip}>
-                <Text style={styles.createBtnText}>Create Trip</Text>
-              </TouchableOpacity>
+              <Text style={styles.emptyText}>{selectedFilter === 'All' ? 'No trips yet' : `No ${selectedFilter.toLowerCase()} trips`}</Text>
+              <Text style={styles.emptySub}>{selectedFilter === 'All' ? 'Create a trip to start riding with your convoy.' : 'Trips in this category will appear here.'}</Text>
+              {selectedFilter === 'All' && (
+                <TouchableOpacity style={styles.createBtn} onPress={handleCreateTrip}>
+                  <Text style={styles.createBtnText}>Create Trip</Text>
+                </TouchableOpacity>
+              )}
             </View>
           ) : null
         }
@@ -334,6 +376,54 @@ export default function MyTripsScreen() {
 
       />
 
+      {/* Two actions appear first when the + button is tapped. */}
+      <Modal
+        visible={showTripActions}
+        transparent
+        animationType="fade"
+        onRequestClose={() => setShowTripActions(false)}
+      >
+        <View style={styles.tripActionsOverlay}>
+          <TouchableOpacity
+            style={StyleSheet.absoluteFillObject}
+            activeOpacity={1}
+            onPress={() => setShowTripActions(false)}
+            accessibilityLabel="Close trip actions"
+          />
+          <View style={styles.tripActionsStack}>
+            <TouchableOpacity
+              style={[styles.tripActionPill, styles.tripActionCreate]}
+              activeOpacity={0.85}
+              onPress={() => {
+                setShowTripActions(false);
+                void handleCreateTrip();
+              }}
+            >
+              <Text style={styles.tripActionCreateText}>CREATE A TRIP</Text>
+            </TouchableOpacity>
+            <TouchableOpacity
+              style={[styles.tripActionPill, styles.tripActionJoin]}
+              activeOpacity={0.85}
+              onPress={() => {
+                setShowTripActions(false);
+                setShowJoinModal(true);
+              }}
+            >
+              <Text style={styles.tripActionJoinText}>JOIN A TRIP</Text>
+            </TouchableOpacity>
+          </View>
+        </View>
+      </Modal>
+
+      <JoinTripModal
+        visible={showJoinModal}
+        onClose={() => setShowJoinModal(false)}
+        onSuccess={(tripId) => {
+          setShowJoinModal(false);
+          router.push(`/trip/${tripId}`);
+        }}
+      />
+
       <CustomNotice
             isVisible={showVerifyNotice}
             onClose={() => setShowVerifyNotice(false)}
@@ -421,6 +511,19 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
     alignItems: 'center',
   },
+  filterScroll: { marginBottom: 12 },
+  filterRow: { gap: 8, paddingVertical: 4, paddingRight: 12 },
+  filterPill: {
+    backgroundColor: '#E7E7E7',
+    borderRadius: 24,
+    paddingHorizontal: 14,
+    paddingVertical: 10,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  filterPillSelected: { backgroundColor: Colors.darkGreen },
+  filterText: { color: Colors.black, fontSize: 11, fontWeight: '700' },
+  filterTextSelected: { color: '#FFFFFF' },
   sectionHeader: {
     fontSize: 14,
     fontWeight: '700',
@@ -557,6 +660,48 @@ const styles = StyleSheet.create({
   deleteBtn: {
     opacity: 0.5,
     marginRight: 10,
+  },
+  tripActionsOverlay: {
+    flex: 1,
+    backgroundColor: 'rgba(0, 0, 0, 0.49)',
+    justifyContent: 'center',
+    alignItems: 'center',
+  },
+  tripActionsStack: {
+    width: '100%',
+    alignItems: 'center',
+    gap: 14,
+  },
+  tripActionPill: {
+    width: 224,
+    minHeight: 78,
+    borderRadius: 48,
+    borderWidth: 2,
+    justifyContent: 'center',
+    alignItems: 'center',
+    elevation: 5,
+    shadowColor: '#000',
+    shadowOpacity: 0.15,
+    shadowRadius: 6,
+    shadowOffset: { width: 0, height: 3 },
+  },
+  tripActionCreate: {
+    backgroundColor: Colors.offWhite,
+    borderColor: Colors.darkGreen,
+  },
+  tripActionJoin: {
+    backgroundColor: Colors.darkGreen,
+    borderColor: Colors.offWhite,
+  },
+  tripActionCreateText: {
+    color: Colors.darkGreen,
+    fontSize: 20,
+    fontWeight: '800',
+  },
+  tripActionJoinText: {
+    color: Colors.offWhite,
+    fontSize: 20,
+    fontWeight: '800',
   },
   modalOverlay: {
     flex: 1,

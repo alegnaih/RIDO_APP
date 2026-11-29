@@ -3,8 +3,7 @@ import { useCallback } from 'react';
 import { onAuthStateChanged } from '@react-native-firebase/auth';
 import { getFirebaseAuth } from '../api/firebase';
 import { fetchRiderProfile } from '../api/profile';
-import {
-  confirmPhoneCode as confirmPhoneCodeRequest,
+import { confirmPhoneCode as confirmPhoneCodeRequest,
   linkPhoneToCurrentUser,
   registerWithEmailPassword,
   requestPhoneVerificationCode,
@@ -18,6 +17,8 @@ import {
 import { useAuthStore } from '../store/authStore';
 import { getAuthErrorMessage } from '../utils/errors';
 import { RiderNameFields, formatRiderName, } from '../utils/formatRiderName';
+import { doc, onSnapshot} from '@react-native-firebase/firestore'
+import { getFirebaseFirestore } from '../api/firebase';
 
 const AUTH_BOOTSTRAP_TIMEOUT_MS = 8000;
 
@@ -35,55 +36,243 @@ export function useAuth() {
 
   const initialize = useCallback(() => {
     setLoading(true);
+
+    let disposed = false;
+    let profileUnsubscribe: (() => void) | null = null;
+    let authVersion = 0;
+    let suspensionInProgress = false;
     let hasResolved = false;
 
-    const timeoutId = setTimeout(() => {
-      if (!hasResolved) setLoading(false);
-    }, AUTH_BOOTSTRAP_TIMEOUT_MS);
-
-    const unsubscribe = onAuthStateChanged(getFirebaseAuth(), async (firebaseUser) => {
+    const finishLoading = () => {
+      if (disposed) return;
       hasResolved = true;
       clearTimeout(timeoutId);
+      setLoading(false);
+    };
 
-      if (!firebaseUser) {
-        setUser(null);
+    const timeoutId = setTimeout(() => {
+      if (!disposed && !hasResolved) {
         setLoading(false);
-        return;
       }
+    }, AUTH_BOOTSTRAP_TIMEOUT_MS);
 
-      const signedInUser = firebaseUser;
-      const fallback = {
-        uid: signedInUser.uid,
-        name: signedInUser.displayName ?? '',
-        email: signedInUser.email ?? '',
-        phone: signedInUser.phoneNumber ?? '',
-        role: 'member' as const,
-        isOnline: true,
-        lastSeen: Date.now(),
-      };
+    const handleSuspension = async () => {
+      if (disposed || suspensionInProgress) return;
+
+      suspensionInProgress = true;
+
+      // Stop listening before signing out.
+      profileUnsubscribe?.();
+      profileUnsubscribe = null;
 
       try {
-        const riderProfile = await fetchRiderProfile(signedInUser.uid);
-        setUser({
-          ...fallback,
-          ...riderProfile,
-          name: riderProfile?.name || signedInUser.displayName || signedInUser.email?.split('@')[0] || '',
-          phone: signedInUser.phoneNumber?? '',
-        });
-        setLoading(false);
+        await signOutOfAllProviders();
       } catch (caught) {
-        setError(getAuthErrorMessage(caught, 'Could not load your rider profile.'));
-        setUser(fallback);
-      } finally {
-        setLoading(false);
+        console.error(
+          '[AUTH] Suspension sign-out failed:',
+          caught
+        );
+
+        // At minimum, clear the local authenticated state.
+        // Firestore rules remain the security boundary.
       }
-    });
+
+      if (!disposed) {
+        reset();
+        setUser(null);
+        setError(
+          'Your RIDO account has been suspended. Please contact the administrator.'
+        );
+        finishLoading();
+      }
+    };
+
+    const unsubscribeAuth = onAuthStateChanged(
+      getFirebaseAuth(),
+      firebaseUser => {
+        authVersion += 1;
+        const currentVersion = authVersion;
+
+        profileUnsubscribe?.();
+        profileUnsubscribe = null;
+
+        if (disposed) return;
+
+        if (!firebaseUser) {
+          if (!suspensionInProgress) {
+            setUser(null);
+          }
+          finishLoading();
+          return;
+        }
+
+        suspensionInProgress = false;
+
+        const fallback = {
+          uid: firebaseUser.uid,
+          name: firebaseUser.displayName ?? '',
+          email: firebaseUser.email ?? '',
+          phone: firebaseUser.phoneNumber ?? '',
+          role: 'member' as const,
+          isOnline: true,
+          lastSeen: Date.now(),
+        };
+
+        const profileRef = doc(
+          getFirebaseFirestore(),
+          'users',
+          firebaseUser.uid
+        );
+
+        profileUnsubscribe = onSnapshot(
+          profileRef,
+          async snapshot => {
+            if (
+              disposed ||
+              currentVersion !== authVersion ||
+              suspensionInProgress
+            ) {
+              return;
+            }
+
+            const profileData = snapshot.data();
+            console.log('[RIDO SUSPENSION] Profile snapshot:', {
+            uid: firebaseUser.uid,
+            status: profileData?.status,
+            fromCache: snapshot.metadata.fromCache,
+          });
+
+            if (
+              profileData?.status === 'suspended'
+            ) {
+              await handleSuspension();
+              return;
+            }
+
+            // New accounts may not have a profile yet.
+            if (!snapshot.exists()) {
+              setUser(fallback);
+              finishLoading();
+              return;
+            }
+
+            try {
+              const riderProfile =
+                await fetchRiderProfile(firebaseUser.uid);
+
+              if (
+                disposed ||
+                currentVersion !== authVersion ||
+                suspensionInProgress
+              ) {
+                return;
+              }
+
+              if (riderProfile) {
+                setUser({
+                  ...fallback,
+                  ...riderProfile,
+                  name:
+                    riderProfile.name ||
+                    firebaseUser.displayName ||
+                    firebaseUser.email?.split('@')[0] ||
+                    '',
+                  phone:
+                    firebaseUser.phoneNumber ?? '',
+                });
+              } else {
+                setUser(fallback);
+              }
+
+              finishLoading();
+            } catch (caught) {
+              if (
+                disposed ||
+                currentVersion !== authVersion ||
+                suspensionInProgress
+              ) {
+                return;
+              }
+
+              const code = String(
+                (caught as { code?: string })?.code ?? ''
+              );
+
+              if (
+                code.includes('permission-denied')
+              ) {
+                await handleSuspension();
+                return;
+              }
+
+              console.log(
+                '[RIDO SUSPENSION] Listener error:',
+                caught
+              );
+              console.error(
+                '[AUTH] Profile loading failed:',
+                caught
+              );
+
+              // Do not grant authenticated UI access
+              // when profile verification fails.
+              setUser(null);
+              setError(
+                getAuthErrorMessage(
+                  caught,
+                  'Could not load your rider profile.'
+                )
+              );
+              finishLoading();
+            }
+          },
+          async caught => {
+            if (
+              disposed ||
+              currentVersion !== authVersion ||
+              suspensionInProgress
+            ) {
+              return;
+            }
+
+            const code = String(
+              (caught as { code?: string })?.code ?? ''
+            );
+
+            if (
+              code.includes('permission-denied')
+            ) {
+              await handleSuspension();
+              return;
+            }
+
+            console.error(
+              '[AUTH] Profile listener failed:',
+              caught
+            );
+
+            setUser(null);
+            setError(
+              'Unable to verify your account status. Please check your connection and try again.'
+            );
+            finishLoading();
+          }
+        );
+      }
+    );
 
     return () => {
+      disposed = true;
       clearTimeout(timeoutId);
-      unsubscribe();
+      profileUnsubscribe?.();
+      unsubscribeAuth();
     };
-  }, [setUser, setLoading, setError]);
+  }, [
+    setUser,
+    setLoading,
+    setError,
+    reset,
+  ]);
 
   const runAuthAction = useCallback(
     async (action: () => Promise<void>, fallbackMessage: string): Promise<boolean> => {
