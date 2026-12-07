@@ -316,9 +316,9 @@ export function CreateTripScreen({ onClose }: CreateTripScreenProps) {
         )}
       </View>
 
-      {/* Bottom Sheets */}
-{/* Bottom Sheets */}
-      <View style={[
+      {/* Details stays fixed; locations uses a draggable sheet over the map. */}
+      {trip.sheetMode === 'details' ? (
+        <View style={[
           styles.sheetContainer,
           {
             bottom: keyboardHeight,
@@ -327,7 +327,6 @@ export function CreateTripScreen({ onClose }: CreateTripScreenProps) {
               : screenHeight * 0.5,
           },
         ]} pointerEvents="box-none">
-        {trip.sheetMode === 'details' ? (
           <TripDetailsSheet
             title={trip.title}
             setTitle={trip.setTitle}
@@ -338,7 +337,8 @@ export function CreateTripScreen({ onClose }: CreateTripScreenProps) {
             onNext={trip.goToLocations}
             onClose={onClose}
           />
-        ) : (
+        </View>
+      ) : (
           <SetLocationsSheet
             meetingPoint={trip.meetingPoint}
             endPoint={trip.endPoint}
@@ -361,8 +361,7 @@ export function CreateTripScreen({ onClose }: CreateTripScreenProps) {
             onCreate={trip.handleCreate}
             loading={trip.loading}
           />
-        )}
-      </View>
+      )}
 
       {/* ✅ Added the CustomNotice component here! */}
       <CustomNotice

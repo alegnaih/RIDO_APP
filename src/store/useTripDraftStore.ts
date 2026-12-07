@@ -21,6 +21,7 @@ interface TripDraft {
   routeLegDistances: string[];
   routeLegDurations: number[];
   totalDistance: string | null;
+  selectedRouteIndex: number;
 
   // Actions
   setEditingTripId: (id: string | null) => void; 
@@ -28,6 +29,7 @@ interface TripDraft {
   setDescription: (desc: string) => void;
   setStrayThreshold: (val: number) => void;
   setLocations: (meeting: LocationPoint, stops: Omit<Stopover, 'id'>[], end: LocationPoint) => void; 
+  setSelectedRouteIndex: (index: number) => void;
   setRouteData: (geometry: any, distances: string[], total: string, durations: number[]) => void; 
   resetDraft: () => void; // ✅ ADDED THIS LINE
 }
@@ -46,6 +48,7 @@ const initialState = {
   routeLegDistances: [],
   routeLegDurations: [],
   totalDistance: null,
+  selectedRouteIndex: 0,
 };
 
 export const useTripDraftStore = create<TripDraft>((set) => ({
@@ -55,6 +58,7 @@ export const useTripDraftStore = create<TripDraft>((set) => ({
   setDescription: (description) => set({ description }),
   setStrayThreshold: (strayThreshold) => set({ strayThreshold }), 
   setLocations: (meetingPoint, stopovers, endPoint) => set({ meetingPoint, stopovers, endPoint }),
+  setSelectedRouteIndex: (selectedRouteIndex) => set({ selectedRouteIndex }),
   setRouteData: (routeGeometry, routeLegDistances, totalDistance, routeLegDurations) => set({ routeGeometry, routeLegDistances, totalDistance, routeLegDurations }),
   
   resetDraft: () => set(initialState), // ✅ ADDED THIS LINE

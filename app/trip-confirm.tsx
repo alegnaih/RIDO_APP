@@ -32,6 +32,7 @@ export default function TripConfirmScreen() {
 
   const [isCreating, setIsCreating] = useState(false);
   const [createdTrip, setCreatedTrip] = useState<{ id: string, code: string } | null>(null);
+  const [updatedTripId, setUpdatedTripId] = useState<string | null>(null);
 
   const handleCancel = () => {
     Alert.alert('Cancel this trip?', 'Are you sure you want to discard this trip?', [
@@ -129,8 +130,7 @@ export default function TripConfirmScreen() {
           routeLegDurations: draft.routeLegDurations,
         });
         draft.resetDraft();
-        Alert.alert('Success', 'Trip details and route updated!');
-        router.replace(`/trip/${editingTripId}`);
+        setUpdatedTripId(editingTripId);
       } else {
         const trip = await createTrip({
           title,
@@ -422,6 +422,43 @@ export default function TripConfirmScreen() {
         </View>
       </Modal>
 
+      {/* RIDO-branded success confirmation after editing a trip. */}
+      <Modal
+        visible={updatedTripId !== null}
+        transparent
+        animationType="fade"
+        onRequestClose={() => {
+          if (!updatedTripId) return;
+          const tripId = updatedTripId;
+          setUpdatedTripId(null);
+          router.replace(`/trip/${tripId}`);
+        }}
+      >
+        <View style={styles.updateSuccessOverlay}>
+          <View style={styles.updateSuccessCard}>
+            <View style={styles.updateSuccessIcon}>
+              <Feather name="check" size={34} color={Colors.offWhite} />
+            </View>
+            <Text style={styles.updateSuccessTitle}>Trip Updated!</Text>
+            <Text style={styles.updateSuccessMessage}>
+              Trip details and route updated successfully!
+            </Text>
+            <TouchableOpacity
+              style={styles.updateSuccessButton}
+              accessibilityRole="button"
+              onPress={() => {
+                if (!updatedTripId) return;
+                const tripId = updatedTripId;
+                setUpdatedTripId(null);
+                router.replace(`/trip/${tripId}`);
+              }}
+            >
+              <Text style={styles.updateSuccessButtonText}>View Trip</Text>
+            </TouchableOpacity>
+          </View>
+        </View>
+      </Modal>
+
       {/* Trip Created Code Modal */}
       {createdTrip && (
         <TripCodeModal 
@@ -440,6 +477,55 @@ export default function TripConfirmScreen() {
 }
 
 const styles = StyleSheet.create({
+  updateSuccessOverlay: {
+    flex: 1,
+    backgroundColor: 'rgba(0, 0, 0, 0.45)',
+    justifyContent: 'center',
+    alignItems: 'center',
+    paddingHorizontal: 24,
+  },
+  updateSuccessCard: {
+    width: '100%',
+    maxWidth: 360,
+    backgroundColor: Colors.offWhite,
+    borderRadius: 24,
+    padding: 26,
+    alignItems: 'center',
+  },
+  updateSuccessIcon: {
+    width: 68,
+    height: 68,
+    borderRadius: 34,
+    backgroundColor: Colors.darkGreen,
+    justifyContent: 'center',
+    alignItems: 'center',
+    marginBottom: 18,
+  },
+  updateSuccessTitle: {
+    fontSize: 22,
+    fontWeight: '700',
+    color: Colors.black,
+    marginBottom: 8,
+  },
+  updateSuccessMessage: {
+    fontSize: 14,
+    color: Colors.muted,
+    textAlign: 'center',
+    lineHeight: 21,
+    marginBottom: 24,
+  },
+  updateSuccessButton: {
+    width: '100%',
+    borderRadius: 30,
+    backgroundColor: Colors.darkGreen,
+    paddingVertical: 14,
+    alignItems: 'center',
+  },
+  updateSuccessButtonText: {
+    color: Colors.offWhite,
+    fontSize: 16,
+    fontWeight: '600',
+  },
   container: { 
     flex: 1, 
     backgroundColor: Colors.offWhite

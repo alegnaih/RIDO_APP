@@ -10,50 +10,45 @@ export interface RouteData {
   totalDuration: number; // in seconds
 }
 
-export async function getDirections(points: LocationPoint[]): Promise<RouteData | null> {
-  if (points.length < 2) return null;
+export async function getAlternativeDirections(points: LocationPoint[]): Promise<RouteData[]> {
+  if (points.length < 2) return [];
 
   // Format coordinates as "lng,lat;lng,lat;..."
   const coordsString = points
     .map((p) => `${p.location.longitude},${p.location.latitude}`)
     .join(';');
 
-  // profile: mapbox/driving (optimized for cars/motorcycles)
-  const url = `https://api.mapbox.com/directions/v5/mapbox/driving/${coordsString}?geometries=geojson&overview=full&access_token=${config.mapboxAccessToken}`;
+  // Mapbox driving is NOT motorcycle-specific; road access must be checked separately.
+  const url = `https://api.mapbox.com/directions/v5/mapbox/driving/${coordsString}?geometries=geojson&overview=full&alternatives=true&access_token=${config.mapboxAccessToken}`;
 
   try {
-    const response = await fetch(url);
-    const data = await response.json();
-
-    if (!data.routes || data.routes.length === 0) {
-      console.warn('No route found');
-      return null;
+    let response = await fetch(url);
+    let data = await response.json();
+    // Mapbox alternatives are not supported for every multi-waypoint request.
+    // Retry with the normal directions request so stopover trips still work.
+    if ((!response.ok || data.code !== 'Ok') && points.length > 2) {
+      response = await fetch(url.replace('alternatives=true', 'alternatives=false'));
+      data = await response.json();
     }
 
-    const route = data.routes[0];
+    if (!response.ok || data.code !== 'Ok' || !Array.isArray(data.routes) || data.routes.length === 0) {
+      throw new Error(data.message || 'Mapbox could not generate a driving route.');
+    }
 
-    //  Extract both durations and distances for each leg
-    const legDurations = route.legs.map((leg: any) => leg.duration);
-    const legDistances = route.legs.map((leg: any) => {
-      const km = leg.distance / 1000;
-      return `${km.toFixed(1)}km`;
-    });
-
-    const routeFeature = {
-      type: 'Feature',
-      properties: {},
-      geometry: route.geometry,
-    };
-
-    return {
-      geometry: routeFeature,
-      legDistances,
-      legDurations, //
+    return data.routes.map((route: any) => ({
+      geometry: { type: 'Feature', properties: {}, geometry: route.geometry },
+      legDistances: route.legs.map((leg: any) => `${(leg.distance / 1000).toFixed(1)}km`),
+      legDurations: route.legs.map((leg: any) => leg.duration),
       totalDistance: `${(route.distance / 1000).toFixed(1)}km`,
       totalDuration: route.duration,
-    };
+    }));
   } catch (error) {
     console.error('Error fetching directions:', error);
-    return null;
+    throw error;
   }
+}
+// Compatibility with callers that still require a single route.
+export async function getDirections(points: LocationPoint[]): Promise<RouteData | null> {
+  const routes = await getAlternativeDirections(points);
+  return routes[0] ?? null;
 }

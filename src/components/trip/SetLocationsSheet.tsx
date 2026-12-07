@@ -1,12 +1,11 @@
 // src/components/trip/SetLocationsSheet.tsx
-import React, {useState} from 'react';
-import { View, Text, TouchableOpacity, StyleSheet, ScrollView, ActivityIndicator } from 'react-native';
+import React, {useMemo, useRef, useState} from 'react';
+import BottomSheet, { BottomSheetScrollView } from '@gorhom/bottom-sheet';
+import { View, Text, TouchableOpacity, StyleSheet, ScrollView, ActivityIndicator, Alert } from 'react-native';
 import { Feather } from '@expo/vector-icons';
 import {useRouter} from 'expo-router';
 import { LocationInput } from './LocationInput';
 import { LocationPoint, Stopover } from '../../types/trips';
-import { getDirections } from '../../services/directionService';
-import { updateTrip } from '../../services/tripService'; // ✅ Import updateTrip
 import { useTripDraftStore } from '../../store/useTripDraftStore';
 import { Colors } from '../../theme/colors';
 import {TRIP_LIMITS } from '../../constants/tripLimits';
@@ -44,6 +43,8 @@ export function SetLocationsSheet({
   onCreate,
   loading,
 }: Props) {
+  const sheetRef = useRef<BottomSheet>(null);
+  const snapPoints = useMemo(() => ['22%', '52%', '85%'], []);
   const router = useRouter()
   const setLocations = useTripDraftStore((state) => state.setLocations);
   const setRouteData = useTripDraftStore((state) => state.setRouteData);
@@ -58,51 +59,27 @@ export function SetLocationsSheet({
   const totalItems = stopovers.length + 2;
   const destinationIndex = totalItems - 1;
 
-  const handleProceedToConfirmation = async () => {
-    if (!meetingPoint || !endPoint) return;
-    
-    setIsRouting(true);
-
-    try {
-      // 1. Combine all points in order
-      const orderedPoints = [meetingPoint, ...stopovers, endPoint];
-      
-      // 2. Fetch actual driving route from Mapbox
-      const routeData = await getDirections(orderedPoints);
-
-      if (isEditing) {
-        // ✅ EDIT MODE: Save directly to Firebase and go back
-        await updateTrip(draft.editingTripId!, {
-          meetingPoint,
-          endPoint,
-          stopovers,
-          routeGeometry: routeData?.geometry ? JSON.stringify(routeData.geometry) : null,
-          routeLegDistances: routeData?.legDistances || [],
-          totalDistance: routeData?.totalDistance || null,
-        });
-        
-        const tripId = draft.editingTripId;
-        draft.setEditingTripId(null); // Clear editing state
-        router.replace(`/trip/${tripId}`); // Go back to details page
-      } else {
-        // ✅ CREATE MODE: Save to Zustand and go to Confirmation
-        setLocations(meetingPoint, stopovers, endPoint);
-        if (routeData) {
-          setRouteData(routeData.geometry, routeData.legDistances, routeData.totalDistance, routeData.legDurations);
-        }
-        router.push('/trip-confirm'); 
-      }
-
-    } catch (error) {
-      console.error("Failed to get route:", error);
-    } finally {
-      setIsRouting(false);
+  const handleProceedToConfirmation = () => {
+    if (!meetingPoint || !endPoint || isRouting) return;
+    if (stopovers.some(stop => !stop.name || (stop.location.latitude === 0 && stop.location.longitude === 0))) {
+      Alert.alert('Incomplete stopover', 'Please select a location for every stopover.');
+      return;
     }
+    setLocations(meetingPoint, stopovers, endPoint);
+    router.push('/route-selection');
   };
 
   return (
-    <View style={styles.sheet}>
-      <View style={styles.handleBar} />
+    <BottomSheet
+      ref={sheetRef}
+      index={1}
+      snapPoints={snapPoints}
+      enablePanDownToClose={false}
+      keyboardBehavior="interactive"
+      keyboardBlurBehavior="restore"
+      backgroundStyle={styles.sheet}
+      handleIndicatorStyle={styles.handleBar}
+    >
 
       <View style={styles.header}>
         <Text style={styles.title}>Set Locations</Text>
@@ -111,8 +88,8 @@ export function SetLocationsSheet({
         </TouchableOpacity>
       </View>
 
-      <ScrollView 
-      style={{ flexShrink: 1 }} 
+      <BottomSheetScrollView 
+      style={{ flex: 1 }} 
         showsVerticalScrollIndicator={false} 
         contentContainerStyle={styles.scrollContent}
         keyboardShouldPersistTaps="always" 
@@ -190,7 +167,7 @@ export function SetLocationsSheet({
         {stopovers.length}/{TRIP_LIMITS.MAX_STOPOVERS} stopovers
       </Text>
 
-      </ScrollView>
+      </BottomSheetScrollView>
       <View style={styles.footer}>
         <TouchableOpacity
           style={[styles.createBtn, (!canCreate|| isRouting) && styles.createBtnDisabled]}
@@ -202,12 +179,12 @@ export function SetLocationsSheet({
           ) : (
             /* ✅ CHANGE BUTTON TEXT BASED ON MODE */
             <Text style={styles.createBtnText}>
-              {isEditing ? 'Confirm' : 'Create Trip'}
+              Choose Route
             </Text>
           )}
         </TouchableOpacity>
       </View>
-    </View>
+    </BottomSheet>
   );
 }
 

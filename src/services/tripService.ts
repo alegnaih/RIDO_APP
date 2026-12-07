@@ -273,10 +273,21 @@ export async function updateTrip(
 ): Promise<void> {
   validateTripUpdates(updates);
 
+  // Match createTrip(): store GeoJSON as a string, not nested arrays.
+  const normalizedUpdates = { ...updates };
+  if ('routeGeometry' in normalizedUpdates) {
+    const geometry = normalizedUpdates.routeGeometry;
+    normalizedUpdates.routeGeometry = geometry == null
+      ? null
+      : typeof geometry === 'string'
+        ? geometry
+        : JSON.stringify(geometry);
+  }
+
   await updateDoc(
     doc(db, 'trips', tripId),
     {
-      ...updates,
+      ...normalizedUpdates,
       updatedAt: serverTimestamp(),
     }
   );
