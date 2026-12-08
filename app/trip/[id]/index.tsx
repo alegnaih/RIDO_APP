@@ -1,10 +1,10 @@
 // app/trip/[id]/index.tsx
-import React, { useEffect, useState, useMemo } from 'react';
+import React, { useEffect, useState, useMemo, useRef } from 'react';
 import { View, Text, StyleSheet, ScrollView, TouchableOpacity, TextInput, Alert, Modal, ActivityIndicator, FlatList } from 'react-native';
 import { useLocalSearchParams, useRouter } from 'expo-router';
 import { getFirestore, doc, collection, query, where, onSnapshot } from '@react-native-firebase/firestore';
 import * as Clipboard from 'expo-clipboard';
-import DateTimePicker from '@react-native-community/datetimepicker';
+import { DateTimePickerAndroid } from '@react-native-community/datetimepicker';
 import Slider from '@react-native-community/slider';
 import * as turf from '@turf/turf';
 import { Feather, MaterialCommunityIcons } from '@expo/vector-icons';
@@ -64,16 +64,17 @@ export default function TripDetailsScreen() {
   const [isEditingDesc, setIsEditingDesc] = useState(false);
   const [isEditingStray, setIsEditingStray] = useState(false);
 
+  const editingRef = useRef({ details: false, description: false, stray: false });
+  useEffect(() => {
+    editingRef.current = { details: isEditingDetails, description: isEditingDesc, stray: isEditingStray };
+  }, [isEditingDetails, isEditingDesc, isEditingStray]);
+
   // Edit Values
   const [editTitle, setEditTitle] = useState('');
   const [editDate, setEditDate] = useState<Date | null>(null);
   const [editStartTime, setEditStartTime] = useState('');
   const [editDesc, setEditDesc] = useState('');
   const [editStray, setEditStray] = useState(50);
-
-  // Pickers
-  const [showDatePicker, setShowDatePicker] = useState(false);
-  const [showTimePicker, setShowTimePicker] = useState(false);
 
   // Weather
   const [weatherPins, setWeatherPins] = useState<any[]>([]);
@@ -129,11 +130,13 @@ export default function TripDetailsScreen() {
         const data = docSnap.data() as Trip;
         setTrip({ ...data, id: docSnap.id });
         
-        setEditTitle(data.title || '');
-        setEditDate(data.scheduledAt?.toDate() || null);
-        setEditStartTime(data.startTime || '');
-        setEditDesc(data.description || '');
-        setEditStray(data.strayThreshold || 50);
+        if (!editingRef.current.details) {
+          setEditTitle(data.title || '');
+          setEditDate(data.scheduledAt?.toDate() || null);
+          setEditStartTime(data.startTime || '');
+        }
+        if (!editingRef.current.description) setEditDesc(data.description || '');
+        if (!editingRef.current.stray) setEditStray(data.strayThreshold ?? 50);
       }
       setLoading(false);
     });
@@ -260,6 +263,44 @@ export default function TripDetailsScreen() {
     }
   }, [trip?.id, trip?.scheduledAt]);
 
+
+  // Open Android dialogs imperatively so clock updates do not reset them.
+  const openDatePicker = () => {
+    const currentDate = new Date(editDate || new Date());
+    DateTimePickerAndroid.open({
+      value: currentDate,
+      mode: 'date',
+      minimumDate: new Date(),
+      onChange: (event, selectedDate) => {
+        if (event.type !== 'set' || !selectedDate) return;
+        setEditDate(previous => {
+          const next = new Date(previous || currentDate);
+          next.setFullYear(selectedDate.getFullYear(), selectedDate.getMonth(), selectedDate.getDate());
+          return next;
+        });
+      },
+    });
+  };
+
+  const openTimePicker = () => {
+    const currentDate = new Date(editDate || new Date());
+    DateTimePickerAndroid.open({
+      value: currentDate,
+      mode: 'time',
+      is24Hour: false,
+      onChange: (event, selectedTime) => {
+        if (event.type !== 'set' || !selectedTime) return;
+        setEditDate(previous => {
+          const next = new Date(previous || currentDate);
+          next.setHours(selectedTime.getHours(), selectedTime.getMinutes(), 0, 0);
+          return next;
+        });
+        setEditStartTime(selectedTime.toLocaleTimeString('en-US', {
+          hour: '2-digit', minute: '2-digit', hour12: true,
+        }));
+      },
+    });
+  };
 
   // --- Save Handlers ---
   const saveDetails = async () => {
@@ -496,11 +537,17 @@ export default function TripDetailsScreen() {
         {canEdit && (
           <TouchableOpacity
             style={styles.headerEditButton}
-            onPress={() =>
-              isEditingDetails
-                ? saveDetails()
-                : setIsEditingDetails(true)
-            }
+            onPress={() => {
+              if (isEditingDetails) {
+                saveDetails();
+              } else {
+                editingRef.current.details = true;
+                setEditTitle(trip.title || '');
+                setEditDate(trip.scheduledAt?.toDate() || null);
+                setEditStartTime(trip.startTime || '');
+                setIsEditingDetails(true);
+              }
+            }}
           >
             <Text style={styles.editText}>
               {isEditingDetails ? 'Save' : 'Edit'}
@@ -519,42 +566,17 @@ export default function TripDetailsScreen() {
         
         {isEditingDetails ? (
           <View style={{ flexDirection: 'row', gap: 10, marginTop: 10 }}>
-            <TouchableOpacity style={styles.dateBtn} onPress={() => setShowDatePicker(true)}>
+            <TouchableOpacity style={styles.dateBtn} onPress={openDatePicker}>
               <Feather name="calendar" size={14} color={Colors.black} />
               <Text style={styles.dateBtnText}>{editDate ? editDate.toLocaleDateString() : 'Set Date'}</Text>
             </TouchableOpacity>
-            <TouchableOpacity style={styles.dateBtn} onPress={() => setShowTimePicker(true)}>
+            <TouchableOpacity style={styles.dateBtn} onPress={openTimePicker}>
               <Feather name="clock" size={14} color={Colors.black} />
               <Text style={styles.dateBtnText}>{editStartTime || 'Set Time'}</Text>
             </TouchableOpacity>
           </View>
         ) : (
           <Text style={styles.subText}><Feather name="clock" size={14} /> {dateStr} at {trip.startTime}</Text>
-        )}
-
-        {showDatePicker && (
-          <DateTimePicker
-            value={editDate || new Date()}
-            mode="date" minimumDate={new Date()}
-            onChange={(e, d) => { setShowDatePicker(false); if (d) setEditDate(d); }}
-          />
-        )}
-        {showTimePicker && (
-          <DateTimePicker
-            value={editDate || new Date()} mode="time"
-            onChange={(e, d) => {
-              setShowTimePicker(false);
-              if (d) {
-                const newDate = editDate ? new Date(editDate) : new Date();
-                newDate.setHours(d.getHours());
-                newDate.setMinutes(d.getMinutes());
-                newDate.setSeconds(0);
-                
-                setEditDate(newDate);
-                setEditStartTime(d.toLocaleTimeString('en-US', { hour: '2-digit', minute: '2-digit' }));
-              }
-            }}
-          />
         )}
 
         {/* Description */}
@@ -814,7 +836,7 @@ export default function TripDetailsScreen() {
                 <Text style={styles.modalCancelText}>No</Text>
               </TouchableOpacity>
               <TouchableOpacity style={styles.modalConfirmBtn} onPress={handleLeaveNow} disabled={isLeaving}>
-                {isLeaving ? <ActivityIndicator color="#FFF" size="small" /> : <Text style={styles.modalConfirmText}>Yes</Text>}
+                {isLeaving ? <ActivityIndicator color={Colors.black} size="small" /> : <Text style={styles.modalConfirmText}>Yes</Text>}
               </TouchableOpacity>
             </View>
           </View>
@@ -897,7 +919,7 @@ export default function TripDetailsScreen() {
                 <Text style={styles.modalCancelText}>Cancel</Text>
               </TouchableOpacity>
               <TouchableOpacity style={styles.modalConfirmBtn} onPress={handleTransferConfirm} disabled={isTransferring}>
-                {isTransferring ? <ActivityIndicator color="#FFF" size="small" /> : <Text style={styles.modalConfirmText}>Yes</Text>}
+                {isTransferring ? <ActivityIndicator color={Colors.black} size="small" /> : <Text style={styles.modalConfirmText}>Yes</Text>}
               </TouchableOpacity>
             </View>
           </View>
@@ -917,7 +939,7 @@ export default function TripDetailsScreen() {
                 <Text style={styles.modalCancelText}>Continue as Member</Text>
               </TouchableOpacity>
               <TouchableOpacity style={styles.modalConfirmBtn} onPress={handleLeaveNow} disabled={isLeaving}>
-                {isLeaving ? <ActivityIndicator color="#FFF" size="small" /> : <Text style={styles.modalConfirmText}>Leave Now</Text>}
+                {isLeaving ? <ActivityIndicator color={Colors.black} size="small" /> : <Text style={styles.modalConfirmText}>Leave Now</Text>}
               </TouchableOpacity>
             </View>
           </View>
