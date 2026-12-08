@@ -66,7 +66,7 @@ export default function RouteSelectionScreen() {
       ? coordinates
       : points.map(p => [p.location.longitude, p.location.latitude]);
     if (!all.length) return undefined;
-    const xs = all.map(p => p[0]);g
+    const xs = all.map(p => p[0]);
     const ys = all.map(p => p[1]);
     return {
       ne: [Math.max(...xs), Math.max(...ys)],
