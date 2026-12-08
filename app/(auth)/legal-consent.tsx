@@ -1,5 +1,6 @@
+import { useConfirmation } from '../../src/components/ui/ConfirmationProvider';
 import React, { useEffect, useState } from 'react';
-import { ActivityIndicator, Alert, ScrollView, StyleSheet, Text, TouchableOpacity, View } from 'react-native';
+import { ActivityIndicator, ScrollView, StyleSheet, Text, TouchableOpacity, View } from 'react-native';
 import { Redirect, useRouter } from 'expo-router';
 import { Feather } from '@expo/vector-icons';
 import { getFirebaseAuth } from '../../src/api/firebase';
@@ -11,6 +12,7 @@ import { useAuth } from '../../src/hooks/useAuth';
 import { useRegistrationFlowStore } from '../../src/store/useRegistrationFlowStore';
 
 export default function LegalConsentScreen() {
+  const confirm = useConfirmation();
   const router = useRouter();
   const { signOut } = useAuth();
   const phase = useRegistrationFlowStore((state) => state.phase);
@@ -83,7 +85,7 @@ export default function LegalConsentScreen() {
   };
 
   const handleDecline = () => {
-    Alert.alert('Decline and Sign Out',
+    confirm('Decline and Sign Out',
       'You will be signed out if you do not accept the Terms and acknowledge the Privacy Notice.',
       [
         { text: 'Cancel', style: 'cancel' },

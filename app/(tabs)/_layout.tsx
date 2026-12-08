@@ -1,4 +1,4 @@
-import { Redirect, Tabs } from 'expo-router';
+import { Redirect, Tabs, useRouter, usePathname } from 'expo-router';
 import { useEffect, useState } from 'react';
 import { View, Text, TouchableOpacity, StyleSheet } from 'react-native';
 import { Colors } from '../../src/theme/colors';
@@ -9,14 +9,20 @@ import { getLegalAcknowledgmentStatus } from '../../src/api/legal';
 import { getFirebaseAuth } from '../../src/api/firebase';
 import { useRegistrationFlowStore } from '../../src/store/useRegistrationFlowStore';
 
+import { useMemberTrips } from '../../src/hooks/useMemberTrips';
+
 type LegalStatus = 'checking' | 'approved' | 'missing' | 'error';
 
 export default function TabLayout() {
   const insets = useSafeAreaInsets();
+  const router = useRouter();
+  const pathname = usePathname();
   const { isLoading, isAuthenticated, user } = useAuth();
   const phase = useRegistrationFlowStore((state) => state.phase);
   const [legalStatus, setLegalStatus] = useState<LegalStatus>('checking');
   const [retryCount, setRetryCount] = useState(0);
+  const { trips, error } = useMemberTrips(legalStatus === 'approved' && phase === 'idle' ? user?.uid : undefined);
+  const activeTrips = error ? [] : trips.filter(trip => trip.status === 'active');
 
   useEffect(() => {
     let cancelled = false;
@@ -64,6 +70,7 @@ export default function TabLayout() {
   }
 
   return (
+    <View style={{ flex: 1 }}>
     <Tabs screenOptions={() => ({
       headerShown: false,
       tabBarActiveTintColor: Colors.white,
@@ -83,10 +90,21 @@ export default function TabLayout() {
       <Tabs.Screen name="weather" options={{ title: 'Weather', tabBarIcon: ({ color }) => <FontAwesome5 name="cloud-sun" size={22} color={color} /> }} />
       <Tabs.Screen name="profile" options={{ title: 'Profile', tabBarIcon: ({ color }) => <FontAwesome5 name="user-alt" size={22} color={color} /> }} />
     </Tabs>
+    {pathname === '/my-trips' && activeTrips.length > 0 && (
+      <TouchableOpacity accessibilityRole="button" style={[legalStyles.convoyButton, { bottom: insets.bottom + 90 }]}
+        onPress={() => activeTrips.length === 1 ? router.push(`/trip/${activeTrips[0].id}/live`) : router.push('/(tabs)/my-trips')}>
+        <Text style={legalStyles.convoyText}>Enter Convoy{activeTrips.length > 1 ? ` (${activeTrips.length})` : ''}</Text>
+        <Text numberOfLines={1} style={legalStyles.convoySubtitle}>{activeTrips.length === 1 ? `${activeTrips[0].title} • Convoy ongoing` : 'Choose an ongoing trip in My Trips'}</Text>
+      </TouchableOpacity>
+    )}
+    </View>
   );
 }
 
 const legalStyles = StyleSheet.create({
+  convoyButton: { position: 'absolute', left: 24, right: 24, backgroundColor: Colors.darkGreen, padding: 12, borderRadius: 18, elevation: 10, zIndex: 10 },
+  convoyText: { color: Colors.white, fontSize: 16, fontWeight: '700', textAlign: 'center' },
+  convoySubtitle: { color: Colors.white, fontSize: 12, textAlign: 'center' },
   errorContainer: { flex: 1, backgroundColor: Colors.offWhite, justifyContent: 'center', alignItems: 'center', padding: 24 },
   errorText: { color: Colors.black, fontSize: 15, textAlign: 'center', marginBottom: 20 },
   retryText: { color: Colors.darkGreen, fontSize: 15, fontWeight: '700', textDecorationLine: 'underline' },

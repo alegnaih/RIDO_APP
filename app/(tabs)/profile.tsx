@@ -1,3 +1,4 @@
+import { useConfirmation } from '../../src/components/ui/ConfirmationProvider';
 // app/(tabs)/profile.tsx
 import React, { useState } from 'react';
 import { View, Text, StyleSheet, Image, ScrollView, TouchableOpacity, Alert } from 'react-native';
@@ -8,6 +9,7 @@ import { useAuth } from '../../src/hooks/useAuth';
 import { Colors } from '../../src/theme/colors';
 
 export default function ProfileScreen() {
+  const confirm = useConfirmation();
   const router = useRouter();
   const { user, signOut } = useAuth();
 
@@ -60,14 +62,14 @@ export default function ProfileScreen() {
   };
 
   const handleAvatarPress = () => {
-    Alert.alert('Profile Picture', 'Choose an option', [
+    confirm('Profile Picture', 'Choose an option', [
       { text: 'Select New Picture', onPress: () => pickImage('avatar') },
       { text: 'Cancel', style: 'cancel' },
     ]);
   };
 
   const handleHeaderPress = () => {
-    Alert.alert('Header Picture', 'Choose an option', [
+    confirm('Header Picture', 'Choose an option', [
       { text: 'Select New Picture', onPress: () => pickImage('header') },
       { text: 'Cancel', style: 'cancel' },
     ]);

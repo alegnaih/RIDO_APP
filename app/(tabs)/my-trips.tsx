@@ -83,20 +83,11 @@ export default function MyTripsScreen() {
     const upcoming: Trip[] = [];
     const completed: Trip[] = [];
     const cancelled: Trip[] = [];
-    const now = getTrustedTime();
-
     for (const trip of memberTrips) {
-      const tripDate = trip.scheduledAt?.toDate()?.getTime() || 0;
-      const durationSecs = trip.routeLegDurations?.reduce((a, b) => a + b, 0) || 0;
-      const endTime = tripDate + durationSecs * 1000;
       if (trip.status === 'active') ongoing.push(trip);
       else if (trip.status === 'cancelled') cancelled.push(trip);
       else if (trip.status === 'completed') completed.push(trip);
-      else if (trip.status === 'planned') {
-        if (now >= endTime) completed.push(trip);
-        else if (now >= tripDate) ongoing.push(trip);
-        else upcoming.push(trip);
-      }
+      else if (trip.status === 'planned') upcoming.push(trip);
     }
 
     const time = (t: Trip) => t.scheduledAt?.toDate()?.getTime() || 0;
@@ -288,14 +279,7 @@ export default function MyTripsScreen() {
           
           const canDelete = isLeader && trip.status === 'planned' && startDate.getTime() > getTrustedTime();
 
-          // ✅ Calculate End Time to know if it's truly ongoing
-          const durationSecs = trip.routeLegDurations?.reduce((a: number, b: number) => a + b, 0) || 0;
-          const endTime = startDate.getTime() + (durationSecs * 1000);
-          const now = getTrustedTime();
-          
-          // ✅ It is only Ongoing if it has started AND hasn't ended yet
-          const isOngoing = now >= startDate.getTime() && now < endTime && trip.status !== 'completed' && trip.status !== 'cancelled';
-
+          const isOngoing = trip.status === 'active';
 
           const tripCard = (
             <TouchableOpacity

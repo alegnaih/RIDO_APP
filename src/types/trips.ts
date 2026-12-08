@@ -39,6 +39,8 @@ export interface Trip {
   routeGeometry?: any;
   routeLegDistances?: string[];
   routeLegDurations?: number[];
+  startedAt?: Timestamp;
+  endedAt?: Timestamp;
   cancelledBy?: string;
   cancelledAt?: Timestamp;
 }

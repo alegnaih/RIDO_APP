@@ -11,6 +11,7 @@ import { UpcomingRidesCard } from '../../src/components/trip/UpcomingRidesCard';
 import { AIAssistantButton } from '../../src/components/assistant/AIAssistantButton';
 import { FleetMapView, FleetMapViewRef,} from '../../src/components/map/FleetMapView';
 import { Colors } from '../../src/theme/colors';
+import { useMemberTrips } from '../../src/hooks/useMemberTrips';
 import { useAuth } from '../../src/hooks/useAuth';
 import { JoinTripModal } from '../../src/components/trip/JoinTripModal';
 import { CustomNotice } from '../../src/components/ui/CustomNotice';
@@ -28,6 +29,8 @@ export default function MapScreen() {
   } = useLocation();
 
   const { user } = useAuth();
+  const { trips, error: tripError } = useMemberTrips(user?.uid);
+  const activeTrips = tripError ? [] : trips.filter(t => t.status === 'active');
   const insets = useSafeAreaInsets();
   const router = useRouter();
 
@@ -183,6 +186,13 @@ export default function MapScreen() {
         ]}
       >
         <UpcomingRidesCard />
+        {activeTrips.length > 0 && (
+          <TouchableOpacity accessibilityRole="button" style={styles.convoyCard}
+            onPress={() => activeTrips.length === 1 ? router.push(`/trip/${activeTrips[0].id}/live`) : router.push('/(tabs)/my-trips')}>
+            <Text style={styles.convoyTitle}>Enter Convoy{activeTrips.length > 1 ? ` (${activeTrips.length})` : ''}</Text>
+            <Text numberOfLines={1} style={styles.convoySubtitle}>{activeTrips.length === 1 ? `${activeTrips[0].title} • Convoy ongoing` : 'Choose an ongoing trip in My Trips'}</Text>
+          </TouchableOpacity>
+        )}
       </View>
 
       {/* Existing AI assistant */}
@@ -295,6 +305,9 @@ const styles = StyleSheet.create({
     ...StyleSheet.absoluteFillObject,
   },
 
+  convoyCard: { marginTop: 8, backgroundColor: Colors.darkGreen, padding: 12, borderRadius: 18, elevation: 4 },
+  convoyTitle: { color: Colors.white, fontSize: 16, fontWeight: '700', textAlign: 'center' },
+  convoySubtitle: { color: Colors.white, fontSize: 12, textAlign: 'center' },
   topOverlay: {
     position: 'absolute',
     top: 0,

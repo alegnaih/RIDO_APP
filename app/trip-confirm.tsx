@@ -1,3 +1,4 @@
+import { useConfirmation } from '../src/components/ui/ConfirmationProvider';
 // app/trip-confirm.tsx
 import React, { useState } from 'react';
 import { View, Text, StyleSheet, ScrollView, TouchableOpacity, TextInput, Alert, Modal } from 'react-native';
@@ -16,6 +17,7 @@ import { getTrustedTime, getTrustedDate } from '../src/utils/time';
 import { doc, getDoc, getFirestore } from '@react-native-firebase/firestore';
 
 export default function TripConfirmScreen() {
+  const confirm = useConfirmation();
   const router = useRouter();
   const draft = useTripDraftStore();
   const { user } = useAuth();
@@ -35,7 +37,7 @@ export default function TripConfirmScreen() {
   const [updatedTripId, setUpdatedTripId] = useState<string | null>(null);
 
   const handleCancel = () => {
-    Alert.alert('Cancel this trip?', 'Are you sure you want to discard this trip?', [
+    confirm('Cancel this trip?', 'Are you sure you want to discard this trip?', [
       { text: 'No', style: 'cancel' },
       { text: 'Yes', style: 'destructive', onPress: () => {
         draft.resetDraft();

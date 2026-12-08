@@ -1,6 +1,7 @@
+import { useConfirmation } from '../../src/components/ui/ConfirmationProvider';
 // app/(auth)/signup.tsx
 import React, { useState, useCallback } from 'react';
-import { StyleSheet, View, Text, Image, KeyboardAvoidingView, Platform, ScrollView, TouchableOpacity, Alert } from 'react-native';
+import { StyleSheet, View, Text, Image, KeyboardAvoidingView, Platform, ScrollView, TouchableOpacity } from 'react-native';
 import { useRouter, useFocusEffect } from 'expo-router';
 import { useAuth } from '../../src/hooks/useAuth';
 import { useAuthDraftStore } from '../../src/store/useAuthDraftStore';
@@ -15,6 +16,7 @@ import {Feather} from '@expo/vector-icons'
 import { useRegistrationFlowStore } from '../../src/store/useRegistrationFlowStore';
 
 export default function SignupScreen() {
+  const confirm = useConfirmation();
   const router = useRouter();
 
   const { signUpWithEmail, signInWithGoogle, signOutGoogle, error, clearError, isLoading } = useAuth();
@@ -154,7 +156,7 @@ export default function SignupScreen() {
     const result = await signInWithGoogle();
     
     if (result === 'LINK_PROMPT') {
-      Alert.alert(
+      confirm(
         'Account Exists',
         'This email is already registered with a password. Do you want to log in instead?',
         [

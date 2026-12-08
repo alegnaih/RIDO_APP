@@ -6,11 +6,10 @@ import { getTrustedTime } from '../../utils/time';
 
 interface CountdownTimerProps {
   targetDate: Date;
-  endDate?: Date; // ✅ Added endDate
   status?: string; 
 }
 
-export function CountdownTimer({ targetDate, endDate, status }:  CountdownTimerProps) {
+export function CountdownTimer({ targetDate, status }:  CountdownTimerProps) {
   const [now, setNow] = useState(getTrustedTime());
 
   useEffect(() => {
@@ -21,18 +20,10 @@ export function CountdownTimer({ targetDate, endDate, status }:  CountdownTimerP
   }, []);
 
   const startTime = targetDate.getTime();
-  // Fallback to +2 hours if endDate is somehow missing
-  const calculatedEndTime = endDate ? endDate.getTime() : startTime + (2 * 60 * 60 * 1000);
-
-  // 1. If the end time + buffer has passed
-  if (now >= calculatedEndTime) {
-    return <Text style={styles.statusEndedText}>Convoy Trip Ended</Text>;
-  }
-
-  // 2. If it's currently ongoing (Started, but hasn't ended yet)
-  if (now >= startTime && now < calculatedEndTime) {
-    return <Text style={styles.statusOngoingText}>Convoy Ongoing</Text>;
-  }
+  if (status === 'cancelled') return <Text style={styles.statusEndedText}>Convoy Cancelled</Text>;
+  if (status === 'completed') return <Text style={styles.statusEndedText}>Convoy Trip Ended</Text>;
+  if (status === 'active') return <Text style={styles.statusOngoingText}>Convoy Ongoing</Text>;
+  if (now >= startTime) return <Text style={styles.label}>Awaiting automatic activation</Text>;
 
   // 3. Otherwise, show the countdown
   const timeLeft = startTime - now;

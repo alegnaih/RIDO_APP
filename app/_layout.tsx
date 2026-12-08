@@ -12,6 +12,7 @@ import { useAuth } from '../src/hooks/useAuth';
 import { config } from '../src/constants/config';
 import {syncServerTime } from '../src/utils/time';
 import {BottomSheetModalProvider} from '@gorhom/bottom-sheet';
+import { ConfirmationProvider } from '../src/components/ui/ConfirmationProvider';
 import { LogBox } from 'react-native';
 
 // Ignore all log notifications (temporary for development)
@@ -43,6 +44,7 @@ export default function RootLayout() {
     <SafeAreaProvider>
       <ThemeProvider>
         <BottomSheetModalProvider> 
+        <ConfirmationProvider>
         <StatusBar style="light" />
         <Stack screenOptions={{ headerShown: false, animation: 'fade' }}>
           <Stack.Screen name="onboarding" />
@@ -58,6 +60,7 @@ export default function RootLayout() {
             options={{presentation: 'fullScreenModal',animation: 'slide_from_bottom' }} 
           />
         </Stack>
+        </ConfirmationProvider>
         </BottomSheetModalProvider>
       </ThemeProvider>
     </SafeAreaProvider>

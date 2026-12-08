@@ -571,3 +571,35 @@ export async function transferLeadership(
     transaction.update(newLeaderRef, { role: 'leader' });
   });
 }
+
+// Lifecycle transitions are online transactions; Firestore rules enforce the same invariants.
+async function transitionTrip(tripId: string, action: 'start' | 'end'): Promise<void> {
+  const user = getAuth().currentUser;
+  if (!user) throw new Error('Sign in before managing a trip.');
+  const tripRef = doc(db, 'trips', tripId);
+  const memberRef = doc(db, 'trips', tripId, 'members', user.uid);
+  await runTransaction(db, async transaction => {
+    const tripSnap = await transaction.get(tripRef);
+    const memberSnap = await transaction.get(memberRef);
+    if (!tripSnap.exists()) throw new Error('Trip not found.');
+    const trip = tripSnap.data() as Trip;
+    const member = memberSnap.data();
+    if (trip.leaderId !== user.uid || member?.userId !== user.uid ||
+        member?.role !== 'leader' || member?.status !== 'active') {
+      throw new Error('Only the active convoy leader can perform this action.');
+    }
+    if (action === 'start') {
+      if (trip.status !== 'planned' || trip.memberCount < 1 || trip.startedAt || trip.endedAt) {
+        throw new Error('This trip cannot be started.');
+      }
+      transaction.update(tripRef, { status: 'active', startedAt: serverTimestamp(), updatedAt: serverTimestamp() });
+    } else {
+      if (trip.status !== 'active' || !trip.startedAt || trip.endedAt) {
+        throw new Error('Only a started, active trip can be ended.');
+      }
+      transaction.update(tripRef, { status: 'completed', endedAt: serverTimestamp(), updatedAt: serverTimestamp() });
+    }
+  });
+}
+export function startTrip(tripId: string): Promise<void> { return transitionTrip(tripId, 'start'); }
+export function endTrip(tripId: string): Promise<void> { return transitionTrip(tripId, 'end'); }

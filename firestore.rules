@@ -120,7 +120,7 @@ service cloud.firestore {
         && request.resource.data.createdBy == request.auth.uid
         && request.resource.data.leaderId == request.auth.uid
         && request.resource.data.status == 'planned'
-        && !request.resource.data.keys().hasAny(['members','createdByName'])
+        && !request.resource.data.keys().hasAny(['members','createdByName','startedAt','endedAt','cancelledAt','cancelledBy'])
         && request.resource.data.memberCount == 1
         && request.resource.data.maxMembers == 100
         && validStopovers()
@@ -137,6 +137,31 @@ service cloud.firestore {
           'routeLegDistances','routeLegDurations','totalDistance','inviteLink','updatedAt']);
 
       allow update: if joining(tripId) || leaving(tripId);
+
+      function activeLeader() {
+        return isLeader()
+          && exists(memberPath(tripId, request.auth.uid))
+          && get(memberPath(tripId, request.auth.uid)).data.userId == request.auth.uid
+          && get(memberPath(tripId, request.auth.uid)).data.role == 'leader'
+          && get(memberPath(tripId, request.auth.uid)).data.status == 'active';
+      }
+      allow update: if activeLeader()
+        && resource.data.status == 'planned'
+        && resource.data.memberCount is int && resource.data.memberCount >= 1
+        && !resource.data.keys().hasAny(['startedAt','endedAt'])
+        && changedOnly(['status','startedAt','updatedAt'])
+        && request.resource.data.status == 'active'
+        && request.resource.data.startedAt == request.time
+        && request.resource.data.updatedAt == request.time;
+      allow update: if activeLeader()
+        && resource.data.status == 'active'
+        && resource.data.startedAt is timestamp
+        && resource.data.startedAt <= request.time
+        && !resource.data.keys().hasAny(['endedAt'])
+        && changedOnly(['status','endedAt','updatedAt'])
+        && request.resource.data.status == 'completed'
+        && request.resource.data.endedAt == request.time
+        && request.resource.data.updatedAt == request.time;
 
       // Cancel without deleting trip or membership history.
       allow update: if isLeader()

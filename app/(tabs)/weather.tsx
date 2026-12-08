@@ -49,14 +49,6 @@ export default function WeatherListScreen() {
 
   const [trips, setTrips] = useState<TripWithWeather[]>([]);
   const [isSyncReady, setIsSyncReady] = useState(isTimeSynced());
-  
-  // ✅ Ticker to update the UI automatically when a trip ends
-  const [tick, setTick] = useState(0);
-
-  useEffect(() => {
-    const interval = setInterval(() => setTick(t => t + 1), 10000); // update every 10 seconds
-    return () => clearInterval(interval);
-  }, []);
 
   useEffect(() => {
     if (isSyncReady) return;
@@ -112,17 +104,14 @@ export default function WeatherListScreen() {
     if (tripsError) console.error('Error fetching weather trips:', tripsError);
   }, [tripsError]);
 
-  // ✅ Dynamically filter out trips that have ended, recalculated every tick
+  // Show planned and active trips regardless of ETA.
   const visibleTrips = useMemo(() => {
-    const now = getTrustedTime();
-    return trips.filter(trip => {
-      const tripDate = trip.scheduledAt?.toDate()?.getTime() || 0;
-      const durationSecs = trip.routeLegDurations?.reduce((a: number, b: number) => a + b, 0) || 0;
-      const endTime = tripDate + (durationSecs * 1000);
-      
-      return now < endTime;
-    });
-  }, [trips, tick]);
+    return trips.filter(
+      trip =>
+        trip.status === 'planned' ||
+        trip.status === 'active'
+    );
+  }, [trips]);
 
   if (tripsLoading || !isSyncReady) return <View style={styles.center}><ActivityIndicator size="large" color={Colors.greenBtn} /></View>;
 

@@ -1,0 +1,1 @@
+{"name":"rido-security-tests","version":"1.0.0","private":true,"scripts":{"test":"node --test trip-lifecycle.test.cjs"},"dependencies":{"@firebase/rules-unit-testing":"^4.0.1","firebase":"^11.0.0","rido":"file:.."}}

@@ -1,3 +1,4 @@
+import { useConfirmation } from '../../../src/components/ui/ConfirmationProvider';
 // app/trip/[id]/index.tsx
 import React, { useEffect, useState, useMemo, useRef } from 'react';
 import { View, Text, StyleSheet, ScrollView, TouchableOpacity, TextInput, Alert, Modal, ActivityIndicator, FlatList } from 'react-native';
@@ -15,11 +16,13 @@ import { useAuth } from '../../../src/hooks/useAuth';
 import { useTripDraftStore } from '../../../src/store/useTripDraftStore';
 import { RoutePreviewMap } from '../../../src/components/trip/RoutePreviewMap';
 import { CountdownTimer } from '../../../src/components/trip/CountDownTimer';
-import { updateTrip, leaveTrip, transferLeadership } from '../../../src/services/tripService';
+import { updateTrip, leaveTrip, transferLeadership, startTrip, endTrip } from '../../../src/services/tripService';
 import { Colors } from '../../../src/theme/colors';
 import { config } from '../../../src/constants/config';
 import { getTrustedTime } from '../../../src/utils/time';
 import { MAX_TRIP_NAME_LENGTH, MAX_TRIP_DESCRIPTION_LENGTH } from '../../../src/constants/tripLimits';
+
+const formatActualTime = (date: Date) => date.toLocaleDateString('en-US', { month: 'long', day: 'numeric', year: 'numeric' }) + ' at ' + date.toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit' });
 
 const getWeatherIcon = (condition: string) => {
   switch (condition) {
@@ -34,6 +37,7 @@ const getWeatherIcon = (condition: string) => {
 };
 
 export default function TripDetailsScreen() {
+  const confirm = useConfirmation();
   const { id } = useLocalSearchParams<{ id: string }>();
   const router = useRouter();
   const insets = useSafeAreaInsets();
@@ -83,7 +87,10 @@ export default function TripDetailsScreen() {
   const [memberNames, setMemberNames] = useState<Record<string, string>>({});
   const [activeMemberIds, setActiveMemberIds] = useState<string[]>([]);
 
-  const isLeader = !!user?.uid && trip?.leaderId === user.uid;
+  const isActiveMember = !!user?.uid && activeMemberIds.includes(user.uid);
+  const isLeader = isActiveMember && trip?.leaderId === user?.uid;
+  const [lifecycleBusy, setLifecycleBusy] = useState(false);
+  const lifecycleLock = useRef(false);
 
   const otherMembers = useMemo(() =>
     activeMemberIds
@@ -105,21 +112,40 @@ export default function TripDetailsScreen() {
   }, []);
 
   const scheduledTime = trip?.scheduledAt?.toDate().getTime() ?? null;
-  const durationSecs = trip?.routeLegDurations?.reduce((sum, seconds) => sum + seconds, 0) ?? 0;
-  const durationMs = durationSecs * 1000;
-  const endTime = scheduledTime !== null ? scheduledTime + durationMs : null;
-  const isClosed = trip?.status === 'completed' || trip?.status === 'cancelled';
+  const isUpcoming = trip?.status === 'planned' && scheduledTime !== null && currentTime < scheduledTime;
+  const canEdit = isLeader && isUpcoming;
+  const canEditStrayThreshold = canEdit;
+  const canLeave = isActiveMember && isUpcoming;
+  const isActiveTrip = trip?.status === 'active';
 
-  const isUpcoming =
-    !!trip && trip.status === 'planned' && scheduledTime !== null && currentTime < scheduledTime;
+  const confirmLifecycle = (action: 'start' | 'end') => {
+    if (!trip || !isLeader || lifecycleLock.current) return;
+    if (action === 'start' ? trip.status !== 'planned' : trip.status !== 'active') return;
+    confirm(action === 'start' ? 'Start Trip?' : 'End Trip?',
+      action === 'start' ? 'Start the convoy now? Joining will close immediately.' : 'End the convoy session for all riders?',
+      [{ text: 'Cancel', style: 'cancel' }, { text: action === 'start' ? 'Start' : 'End', style: action === 'end' ? 'destructive' : 'default', onPress: async () => {
+        if (lifecycleLock.current) return;
+        lifecycleLock.current = true;
+        setLifecycleBusy(true);
+        try {
+          await (action === 'start' ? startTrip(trip.id) : endTrip(trip.id));
+        } catch (error) {
+          Alert.alert('Unable to update trip', error instanceof Error ? error.message : 'Please try again.');
+        } finally {
+          lifecycleLock.current = false;
+          setLifecycleBusy(false);
+        }
+      }}]);
+  };
 
-  const isWithinTripDuration =
-    !!trip && !isClosed && scheduledTime !== null && endTime !== null &&
-    durationMs > 0 && currentTime >= scheduledTime && currentTime < endTime;
-
-  const canEdit = !!isLeader && isUpcoming;
-
-  const canEditStrayThreshold = !!isLeader && (isUpcoming || isWithinTripDuration);
+  useEffect(() => {
+    if (!canEdit) {
+      setIsEditingDetails(false); setIsEditingDesc(false); setIsEditingStray(false);
+    }
+    if (!canLeave) {
+      setIsMenuVisible(false); setIsLeaveModalVisible(false); setLeaveStep('none');
+    }
+  }, [canEdit, canLeave]);
 
   // 1. Fetch Trip Data
   useEffect(() => {
@@ -137,8 +163,9 @@ export default function TripDetailsScreen() {
         if (!editingRef.current.description) setEditDesc(data.description || '');
         if (!editingRef.current.stray) setEditStray(data.strayThreshold ?? 50);
       }
+      if (!docSnap.exists()) setTrip(null);
       setLoading(false);
-    });
+    }, error => { console.error(error); setTrip(null); setLoading(false); });
     return () => unsubscribe();
   }, [id]);
 
@@ -155,7 +182,7 @@ export default function TripDetailsScreen() {
         .filter(member => (member.data() as TripMember).status === 'active')
         .map(member => member.id);
       setActiveMemberIds(ids);
-    }, error => console.error('Failed to load active members:', error));
+    }, error => { setActiveMemberIds([]); console.error('Failed to load active members:', error); });
   }, [id]);
 
   // Resolve names from the canonical user profiles.
@@ -400,6 +427,7 @@ export default function TripDetailsScreen() {
 
   // --- LEAVE FLOW HANDLERS ---
   const handleLeavePress = () => {
+    if (!canLeave) return;
     if (isLeader) {
       setLeaveStep('prompt');
     } else {
@@ -457,7 +485,6 @@ export default function TripDetailsScreen() {
 
   const startDate = trip.scheduledAt?.toDate() || new Date();
   const dateStr = startDate.toLocaleDateString('en-US', { month: 'long', day: 'numeric', year: 'numeric' });
-  const endDate = new Date(startDate.getTime() + durationMs);
 
   const leaderName = memberNames[trip.leaderId]
     || (trip.leaderId === user?.uid ? (user?.name || user?.email?.split('@')[0]) : undefined)
@@ -465,7 +492,7 @@ export default function TripDetailsScreen() {
 
   return (
     <View style={styles.container}>
-      <ScrollView contentContainerStyle={[styles.content, { paddingTop: insets.top + 20 }]}>
+      <ScrollView style={{ flex: 1 }} contentContainerStyle={[styles.content, { paddingTop: insets.top + 20, paddingBottom: 24 }]}>
         
         {/* Header */}
         <View style={styles.header}>
@@ -475,13 +502,12 @@ export default function TripDetailsScreen() {
           <Text style={styles.headerTitle}>Trip Details</Text>
           
           {/* ✅ Three dots menu for Leader Leave */}
-          <TouchableOpacity onPress={() => setIsMenuVisible(true)}>
+          <TouchableOpacity disabled={!canLeave} onPress={() => setIsMenuVisible(true)}>
             <Feather name="more-vertical" size={24} color={Colors.black} />
           </TouchableOpacity>
         </View>
 
-       <CountdownTimer targetDate={startDate} endDate={endDate} status={trip.status} />
-
+       <CountdownTimer targetDate={startDate} status={trip.status} />
         {/* Map Preview */}
         <RoutePreviewMap 
           startPoint={trip.meetingPoint}
@@ -574,9 +600,11 @@ export default function TripDetailsScreen() {
             </TouchableOpacity>
           </View>
         ) : (
-          <Text style={styles.subText}><Feather name="clock" size={14} /> {dateStr} at {trip.startTime}</Text>
+          <Text style={styles.subText}><Feather name="clock" size={14} /> Scheduled: {dateStr} at {trip.startTime}</Text>
         )}
 
+        {trip.startedAt && <Text style={styles.subText}><Feather name="play-circle" size={14} /> Started: {formatActualTime(trip.startedAt.toDate())}</Text>}
+        {trip.endedAt && <Text style={styles.subText}><Feather name="flag" size={14} /> Ended: {formatActualTime(trip.endedAt.toDate())}</Text>}
         {/* Description */}
         <Text style={styles.sectionLabel}>DESCRIPTION</Text>
         {isEditingDesc ? (
@@ -790,38 +818,35 @@ export default function TripDetailsScreen() {
 
         {/* Footer Buttons */}
         <View style={[styles.footer,{ paddingBottom: insets.bottom + 16 },]} >
-          {isWithinTripDuration  ? (
-            // Both leader and member see this during an ongoing trip.
-            <TouchableOpacity style={styles.startBtn1} onPress={() => router.push(`/trip/${trip.id}/live`)}activeOpacity={0.8}>
-              <Feather name="map"size={18} color={Colors.white} style={{ marginLeft: 8 }}/>
-
-              <Text style={styles.startText}>SHARED LIVE MAP ROUTE</Text>
+          {isActiveTrip && isLeader && (
+            <TouchableOpacity style={[styles.leaveBtn, styles.endAction]} disabled={lifecycleBusy} onPress={() => confirmLifecycle('end')}>
+              {lifecycleBusy ? <ActivityIndicator color={Colors.errorRed} /> : <><Feather name="stop-circle" size={16} color={Colors.errorRed} /><Text style={styles.leaveText}>END TRIP</Text></>}
             </TouchableOpacity>
-          ) : isLeader ? (canEdit ? (
-              <TouchableOpacity style={styles.startBtn} onPress={() => router.push(`/trip/${trip.id}/live`)}>
-                <Feather name="play" size={16} color={Colors.white} style={{ marginRight: 8 }}/>
-
-                <Text style={styles.startText}>START TRIP NOW</Text>
-              </TouchableOpacity>
-            ) : null
-            ) : (
-              trip.status !== 'completed' &&
-              trip.status !== 'cancelled' &&
-              currentTime < startDate.getTime() && (
-                <TouchableOpacity style={styles.leaveBtn} onPress={handleLeavePress}>
-                  <Text style={styles.leaveText}> Leave Trip</Text>
-              </TouchableOpacity>
-            )
           )}
+          <View style={styles.footerRow}>
+          {isActiveTrip && isActiveMember ? (
+            <TouchableOpacity style={[styles.startBtn, styles.footerAction]} onPress={() => router.push(`/trip/${trip.id}/live`)}>
+              <Feather name="map" size={18} color={Colors.white} />
+              <Text style={styles.startText}>ENTER CONVOY</Text>
+            </TouchableOpacity>
+          ) : trip.status === 'planned' && isLeader ? (
+            <TouchableOpacity style={[styles.startBtn, styles.footerAction]} disabled={lifecycleBusy} onPress={() => confirmLifecycle('start')}>
+              {lifecycleBusy ? <ActivityIndicator color={Colors.white} /> : <><Feather name="play" size={16} color={Colors.white} /><Text style={styles.startText}>START TRIP NOW</Text></>}
+            </TouchableOpacity>
+          ) : canLeave && !isLeader ? (
+            <TouchableOpacity style={[styles.leaveBtn, styles.footerAction]} onPress={handleLeavePress}>
+              <Text style={styles.leaveText}>Leave Trip</Text>
+            </TouchableOpacity>
+          ) : null}
 
-
-        <TouchableOpacity style={styles.returnBtn} onPress={() => router.replace('/(tabs)/my-trips')}>
+        <TouchableOpacity style={[styles.returnBtn, (isActiveTrip && isActiveMember || trip.status === 'planned' && isLeader || canLeave && !isLeader) && styles.footerAction]} onPress={() => router.replace('/(tabs)/my-trips')}>
           <Text style={styles.returnText}>Return Home</Text>
         </TouchableOpacity>
+          </View>
       </View>
 
       {/* ========================================= */}
-      {/* 🔴 MEMBER LEAVE CONFIRMATION MODAL */}
+      {/*  MEMBER LEAVE CONFIRMATION MODAL */}
       {/* ========================================= */}
       <Modal visible={isLeaveModalVisible} transparent animationType="fade">
         <View style={styles.modalOverlay}>
@@ -1044,7 +1069,7 @@ codeBadge: {
   subText: {
     fontSize: 13,
     color: Colors.muted,
-    marginTop: 8,
+    marginBottom: 6,
   },
   sectionLabel: {
     fontSize: 12,
@@ -1277,21 +1302,10 @@ detailsHeader: {
     borderRadius: 12,
     overflow: 'hidden',
   },
-  footer: {
-    position: 'absolute',
-    bottom: 0,
-    left: 0,
-    right: 0,
-    flexDirection: 'row',
-    justifyContent: 'center',
-    alignItems: 'center',
-    gap: 12,
-    paddingHorizontal: 12,
-    paddingTop: 16,
-    backgroundColor: Colors.offWhite,
-    borderTopWidth: 1,
-    borderTopColor: Colors.border,
-  },
+  footer: { paddingHorizontal: 16, paddingTop: 12, gap: 10, backgroundColor: Colors.offWhite, borderTopWidth: 1, borderTopColor: Colors.border },
+  footerRow: { flexDirection: 'row', justifyContent: 'center', alignItems: 'center', gap: 12 },
+  footerAction: { flex: 1, minWidth: 0, minHeight: 50, paddingHorizontal: 8, paddingVertical: 8, justifyContent: 'center', alignItems: 'center' },
+  endAction: { minHeight: 48, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 8 },
   leaveBtn: {
     paddingVertical: 14,
     paddingHorizontal: 24,
@@ -1319,6 +1333,7 @@ detailsHeader: {
     fontSize: 15,
   },
   startBtn: {
+    gap: 6,
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'center',
