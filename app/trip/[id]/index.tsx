@@ -51,7 +51,6 @@ export default function TripDetailsScreen() {
   const [leaveStep, setLeaveStep] = useState<'none' | 'prompt' | 'select_member' | 'confirm' | 'success'>('none');
   const [selectedMember, setSelectedMember] = useState<{ uid: string, name: string } | null>(null);
   const [isTransferring, setIsTransferring] = useState(false);
-  const [localLeaderOverride, setLocalLeaderOverride] = useState<boolean | null>(null);
 
   // UI Toggles
   const [isRouteVisible, setIsRouteVisible] = useState(true);
@@ -84,13 +83,13 @@ export default function TripDetailsScreen() {
   const [memberNames, setMemberNames] = useState<Record<string, string>>({});
   const [activeMemberIds, setActiveMemberIds] = useState<string[]>([]);
 
-  const isLeader = localLeaderOverride !== null ? localLeaderOverride : (trip?.createdBy === user?.uid);
+  const isLeader = !!user?.uid && trip?.leaderId === user.uid;
 
   const otherMembers = useMemo(() =>
     activeMemberIds
-      .filter(uid => uid !== user?.uid && uid !== trip?.createdBy)
+      .filter(uid => uid !== user?.uid && uid !== trip?.leaderId)
       .map(uid => ({ uid, name: memberNames[uid] || 'Loading...' })),
-    [activeMemberIds, memberNames, user?.uid, trip?.createdBy]
+    [activeMemberIds, memberNames, user?.uid, trip?.leaderId]
   );
 
 
@@ -413,7 +412,6 @@ export default function TripDetailsScreen() {
     setIsTransferring(true);
     try {
       await transferLeadership(trip.id, selectedMember.uid, selectedMember.name);
-      setLocalLeaderOverride(false); 
       setLeaveStep('success');
     } catch (error) {
       console.error("Transfer failed", error);
@@ -461,8 +459,8 @@ export default function TripDetailsScreen() {
   const dateStr = startDate.toLocaleDateString('en-US', { month: 'long', day: 'numeric', year: 'numeric' });
   const endDate = new Date(startDate.getTime() + durationMs);
 
-  const leaderName = memberNames[trip.createdBy]
-    || (trip.createdBy === user?.uid ? (user?.name || user?.email?.split('@')[0]) : undefined)
+  const leaderName = memberNames[trip.leaderId]
+    || (trip.leaderId === user?.uid ? (user?.name || user?.email?.split('@')[0]) : undefined)
     || 'Loading...';
 
   return (
@@ -760,7 +758,7 @@ export default function TripDetailsScreen() {
                 <Text style={styles.leaderBadge}> LEADER</Text>
               </Text>
             </View>
-             {activeMemberIds.filter(uid => uid !== trip.createdBy).map((uid) => (
+             {activeMemberIds.filter(uid => uid !== trip.leaderId).map((uid) => (
                <View key={uid} style={styles.memberItem}>
                  <Feather name="user" size={16} color={Colors.black} />
                  <Text style={styles.memberName}>

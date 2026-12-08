@@ -20,6 +20,7 @@ export interface Trip {
   title: string;
   description?: string;
   createdBy: string;
+  leaderId: string;
   createdAt: Timestamp;
   updatedAt: Timestamp;
   status: 'planned' | 'active' | 'completed' | 'cancelled';

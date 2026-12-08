@@ -284,7 +284,7 @@ export default function MyTripsScreen() {
         renderItem={({ item: trip }) => {
           const startDate = trip.scheduledAt?.toDate() || new Date();
           const dateStr = startDate.toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' });
-          const isLeader = trip.createdBy === user?.uid;
+          const isLeader = trip.leaderId === user?.uid;
           
           const canDelete = isLeader && trip.status === 'planned' && startDate.getTime() > getTrustedTime();
 

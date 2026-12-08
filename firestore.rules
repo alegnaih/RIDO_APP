@@ -1,0 +1,253 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    function signedIn() { return request.auth != null; }
+    function isAdmin() {
+      return signedIn() && request.auth.token.admin == true;
+    }
+    // Suspended riders cannot read or write RIDO application data.
+    // A missing profile is allowed during initial registration only.
+    function activeAccount() {
+      return signedIn() && (
+        isAdmin() ||
+        !exists(/databases/$(database)/documents/users/$(request.auth.uid)) ||
+        get(/databases/$(database)/documents/users/$(request.auth.uid)).data.get('status', 'active') != 'suspended'
+      );
+    }
+    function tripPath(tripId) {
+      return /databases/$(database)/documents/trips/$(tripId);
+    }
+    function memberPath(tripId, memberId) {
+      return /databases/$(database)/documents/trips/$(tripId)/members/$(memberId);
+    }
+    function isLeader() {
+      return activeAccount() && resource.data.leaderId == request.auth.uid;
+    }
+    function changedOnly(fields) {
+      return request.resource.data.diff(resource.data).affectedKeys().hasOnly(fields);
+    }
+    function validStopovers() {
+      return request.resource.data.stopovers is list
+        && request.resource.data.stopovers.size() <= 10;
+    }
+    function validCount() {
+      return request.resource.data.memberCount is int
+        && request.resource.data.memberCount >= 1
+        && request.resource.data.memberCount <= 100
+        && request.resource.data.memberCount <= resource.data.maxMembers;
+    }
+    function joining(tripId) {
+      return activeAccount()
+        && resource.data.status == 'planned'
+        && request.resource.data.memberCount == resource.data.memberCount + 1
+        && validCount()
+        && changedOnly(['memberCount','updatedAt'])
+        && request.resource.data.updatedAt == request.time
+        && (resource.data.scheduledAt is timestamp)
+        && request.time < resource.data.scheduledAt - duration.value(15, 'm')
+        && existsAfter(memberPath(tripId, request.auth.uid))
+        && getAfter(memberPath(tripId, request.auth.uid)).data.status == 'active'
+        && getAfter(memberPath(tripId, request.auth.uid)).data.role == 'member'
+        && (!exists(memberPath(tripId, request.auth.uid))
+          || get(memberPath(tripId, request.auth.uid)).data.status == 'left');
+    }
+    function leaving(tripId) {
+      return activeAccount()
+        && resource.data.status == 'planned'
+        && resource.data.leaderId != request.auth.uid
+        && resource.data.memberCount > 1
+        && request.resource.data.memberCount == resource.data.memberCount - 1
+        && validCount()
+        && changedOnly(['memberCount','updatedAt'])
+        && request.resource.data.updatedAt == request.time
+        && exists(memberPath(tripId, request.auth.uid))
+        && get(memberPath(tripId, request.auth.uid)).data.status == 'active'
+        && getAfter(memberPath(tripId, request.auth.uid)).data.status == 'left';
+    }
+
+    match /users/{userId} {
+      // Existing temporary compatibility policy need to harden before production.
+      allow get, list: if activeAccount();
+      allow create: if activeAccount() && request.auth.uid == userId
+        && request.resource.data.uid == userId;
+      allow update: if activeAccount() && request.auth.uid == userId
+        && resource.data.uid == userId
+        && request.resource.data.uid == userId
+        && !request.resource.data.diff(resource.data).affectedKeys()
+          .hasAny(['status', 'disabled', 'suspended', 'role', 'isAdmin', 'admin']);
+      allow delete: if false;
+
+      match /consents/{consentId} {
+        allow get: if (activeAccount() && request.auth.uid == userId) || isAdmin();
+        allow list: if isAdmin();
+        allow create: if activeAccount()
+          && request.auth.uid == userId
+          && request.resource.data.userId == userId
+          && request.resource.data.recordedAt == request.time
+          && (
+            (consentId == 'terms-1.0.0'
+              && request.resource.data.keys().hasOnly(['userId','type','version','accepted','recordedAt'])
+              && request.resource.data.keys().hasAll(['userId','type','version','accepted','recordedAt'])
+              && request.resource.data.type == 'terms_acceptance'
+              && request.resource.data.version == '1.0.0'
+              && request.resource.data.accepted == true)
+            ||
+            (consentId == 'privacy-1.0.0'
+              && request.resource.data.keys().hasOnly(['userId','type','version','acknowledged','recordedAt'])
+              && request.resource.data.keys().hasAll(['userId','type','version','acknowledged','recordedAt'])
+              && request.resource.data.type == 'privacy_notice_acknowledgment'
+              && request.resource.data.version == '1.0.0'
+              && request.resource.data.acknowledged == true)
+          );
+        allow update, delete: if false;
+      }
+    }
+
+    // Collection-group query used by schedule-conflict checks.
+    // The query must constrain userId and status to these values.
+    match /{path=**}/members/{memberId} {
+      allow list: if activeAccount()
+        && resource.data.userId == request.auth.uid
+        && resource.data.status == 'active'
+        || isAdmin();
+    }
+
+    match /trips/{tripId} {
+      // Existing temporary read policy, retained for app compatibility.
+      allow get, list: if activeAccount();
+
+      allow create: if activeAccount()
+        && request.resource.data.createdBy == request.auth.uid
+        && request.resource.data.leaderId == request.auth.uid
+        && request.resource.data.status == 'planned'
+        && !request.resource.data.keys().hasAny(['members','createdByName'])
+        && request.resource.data.memberCount == 1
+        && request.resource.data.maxMembers == 100
+        && validStopovers()
+        && existsAfter(memberPath(tripId, request.auth.uid))
+        && getAfter(memberPath(tripId, request.auth.uid)).data.userId == request.auth.uid
+        && getAfter(memberPath(tripId, request.auth.uid)).data.role == 'leader'
+        && getAfter(memberPath(tripId, request.auth.uid)).data.status == 'active';
+
+      allow update: if isLeader()
+        && resource.data.status == 'planned'
+        && validStopovers()
+        && changedOnly(['title','description','scheduledAt','startTime','meetingPoint',
+          'startPoint','endPoint','stopovers','strayThreshold','routeGeometry',
+          'routeLegDistances','routeLegDurations','totalDistance','inviteLink','updatedAt']);
+
+      allow update: if joining(tripId) || leaving(tripId);
+
+      // Cancel without deleting trip or membership history.
+      allow update: if isLeader()
+        && resource.data.status == 'planned'
+        && changedOnly(['status','cancelledBy','cancelledAt','updatedAt'])
+        && request.resource.data.status == 'cancelled'
+        && request.resource.data.cancelledBy == request.auth.uid
+        && request.resource.data.cancelledAt == request.time
+        && request.resource.data.updatedAt == request.time;
+
+      // Leadership transfer, with atomic role changes.
+      allow update: if isLeader()
+        && resource.data.status == 'planned'
+        && changedOnly(['leaderId','updatedAt'])
+        && request.resource.data.leaderId != request.auth.uid
+        && request.resource.data.updatedAt == request.time
+        && exists(memberPath(tripId, request.auth.uid))
+        && exists(memberPath(tripId, request.resource.data.leaderId))
+        && get(memberPath(tripId, request.auth.uid)).data.role == 'leader'
+        && get(memberPath(tripId, request.auth.uid)).data.status == 'active'
+        && get(memberPath(tripId, request.resource.data.leaderId)).data.role == 'member'
+        && get(memberPath(tripId, request.resource.data.leaderId)).data.status == 'active'
+        && getAfter(memberPath(tripId, request.auth.uid)).data.role == 'member'
+        && getAfter(memberPath(tripId, request.resource.data.leaderId)).data.role == 'leader';
+
+      allow delete: if false;
+
+      match /members/{memberId} {
+        // Members can see the roster; users may read their own membership
+        // record even after leaving (needed for rejoin checks).
+        allow get, list: if isAdmin() || (activeAccount() && (
+          request.auth.uid == memberId
+          || (exists(memberPath(tripId, request.auth.uid))
+            && get(memberPath(tripId, request.auth.uid)).data.status == 'active')
+        ));
+
+        allow create: if activeAccount()
+          && request.auth.uid == memberId
+          && request.resource.data.keys().hasOnly(['userId','role','status','joinedAt'])
+          && request.resource.data.keys().hasAll(['userId','role','status','joinedAt'])
+          && request.resource.data.userId == memberId
+          && request.resource.data.status == 'active'
+          && request.resource.data.joinedAt == request.time
+          && existsAfter(tripPath(tripId))
+          && (
+            (request.resource.data.role == 'leader'
+              && getAfter(tripPath(tripId)).data.leaderId == memberId
+              && getAfter(tripPath(tripId)).data.memberCount == 1
+              && !exists(tripPath(tripId)))
+            ||
+            (request.resource.data.role == 'member'
+              && exists(tripPath(tripId))
+              && get(tripPath(tripId)).data.status == 'planned'
+              && getAfter(tripPath(tripId)).data.leaderId != memberId
+              && getAfter(tripPath(tripId)).data.memberCount ==
+                 get(tripPath(tripId)).data.memberCount + 1)
+          );
+
+        // Transfer roles only when the leader changes in the same transaction.
+        allow update: if activeAccount()
+          && resource.data.userId == memberId
+          && request.resource.data.userId == memberId
+          && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['role'])
+          && resource.data.status == 'active'
+          && get(tripPath(tripId)).data.status == 'planned'
+          && get(tripPath(tripId)).data.leaderId == request.auth.uid
+          && getAfter(tripPath(tripId)).data.leaderId != request.auth.uid
+          && (
+            (memberId == request.auth.uid
+              && resource.data.role == 'leader'
+              && request.resource.data.role == 'member')
+            ||
+            (memberId == getAfter(tripPath(tripId)).data.leaderId
+              && resource.data.role == 'member'
+              && request.resource.data.role == 'leader')
+          );
+
+        // Soft leave with matching parent count decrement.
+        allow update: if activeAccount()
+          && request.auth.uid == memberId
+          && resource.data.userId == memberId
+          && resource.data.role == 'member'
+          && resource.data.status == 'active'
+          && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['status','leftAt'])
+          && request.resource.data.status == 'left'
+          && request.resource.data.leftAt == request.time
+          && get(tripPath(tripId)).data.status == 'planned'
+          && get(tripPath(tripId)).data.leaderId != memberId
+          && getAfter(tripPath(tripId)).data.memberCount ==
+             get(tripPath(tripId)).data.memberCount - 1;
+
+        // Rejoin while retaining original joinedAt and leftAt.
+        allow update: if activeAccount()
+          && request.auth.uid == memberId
+          && resource.data.userId == memberId
+          && resource.data.role == 'member'
+          && resource.data.status == 'left'
+          && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['status','rejoinedAt'])
+          && request.resource.data.status == 'active'
+          && request.resource.data.rejoinedAt == request.time
+          && get(tripPath(tripId)).data.status == 'planned'
+          && getAfter(tripPath(tripId)).data.memberCount ==
+             get(tripPath(tripId)).data.memberCount + 1;
+
+        allow delete: if false;
+      }
+    }
+    match /adminLogs/{logId} {
+      allow get, list: if isAdmin();
+      allow create, update, delete: if false;
+    }
+    match /{document=**} { allow read, write: if false; }
+  }
+}

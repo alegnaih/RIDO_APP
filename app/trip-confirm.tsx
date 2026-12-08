@@ -104,7 +104,7 @@ export default function TripConfirmScreen() {
         const data = savedTrip.data();
         const currentStart = data?.scheduledAt?.toDate?.()?.getTime();
         if (
-          data?.createdBy !== user?.uid ||
+          data?.leaderId !== user?.uid ||
           data?.status === 'completed' ||
           data?.status === 'cancelled' ||
           typeof currentStart !== 'number' ||

@@ -205,6 +205,7 @@ export async function createTrip(
       (payload.description || '').trim(),
 
     createdBy: user.uid,
+    leaderId: user.uid,
     createdAt: serverTimestamp(),
     updatedAt: serverTimestamp(),
 
@@ -482,7 +483,7 @@ export async function cancelTrip(tripId: string): Promise<void> {
     const snap = await transaction.get(tripRef);
     if (!snap.exists()) throw new Error('Trip not found.');
     const trip = snap.data() as Trip;
-    if (trip.createdBy !== user.uid) throw new Error('Only the leader can cancel this trip.');
+    if (trip.leaderId !== user.uid) throw new Error('Only the leader can cancel this trip.');
     if (trip.status !== 'planned') throw new Error('Only planned trips can be cancelled.');
     transaction.update(tripRef, {
       status: 'cancelled', cancelledBy: user.uid,
@@ -512,7 +513,7 @@ export async function leaveTrip(tripId: string, userId: string): Promise<void> {
     if (!tripSnap.exists()) throw new Error('Trip not found.');
     const trip = tripSnap.data() as Trip;
     if (trip.status !== 'planned') throw new Error('You cannot leave a trip that is not planned.');
-    if (trip.createdBy === userId) throw new Error('Transfer leadership before leaving.');
+    if (trip.leaderId === userId) throw new Error('Transfer leadership before leaving.');
      if (!memberSnap.exists() || memberSnap.data()?.status !== 'active') {
        throw new Error('You are no longer an active member.');
      }
@@ -547,7 +548,7 @@ export async function transferLeadership(
     const newLeaderSnapshot = await transaction.get(newLeaderRef);
     if (!tripSnapshot.exists()) throw new Error('Trip not found.');
     const tripData = tripSnapshot.data() as Trip;
-    if (tripData.createdBy !== authUser.uid) {
+    if (tripData.leaderId !== authUser.uid) {
       throw new Error('Only the current leader can transfer leadership.');
     }
     if (newLeaderId === authUser.uid) throw new Error('Select another member as the new leader.');
@@ -563,7 +564,7 @@ export async function transferLeadership(
     }
 
     transaction.update(tripRef, {
-      createdBy: newLeaderId,
+      leaderId: newLeaderId,
       updatedAt: serverTimestamp(),
     });
     transaction.update(oldLeaderRef, { role: 'member' });
