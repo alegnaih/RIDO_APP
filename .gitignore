@@ -36,6 +36,7 @@ yarn-error.*
 !.env.example
 *.local
 app.jsonc
+firestore.rules
 
 # typescript
 *.tsbuildinfo
@@ -62,3 +63,5 @@ GoogleService-Info.plist
 local.properties*
 .env
 *.local
+
+/firestore.rules

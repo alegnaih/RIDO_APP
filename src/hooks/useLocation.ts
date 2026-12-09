@@ -6,6 +6,7 @@ import { getErrorMessage } from '../utils/errors';
 
 export interface UseLocationResult {
   currentCoords: GeoPoint | null;
+  headingDegrees: number | null;
   permissionGranted: boolean;
   permissionStatus: 'checking' | 'needs-explanation' | 'denied' | 'granted';
   canAskAgain: boolean;
@@ -19,8 +20,13 @@ function toGeoPoint(position: Location.LocationObject): GeoPoint {
   return { latitude: position.coords.latitude, longitude: position.coords.longitude };
 }
 
+function validHeading(value: number | null): number | null {
+  return typeof value === "number" && Number.isFinite(value) && value >= 0 && value < 360 ? value : null;
+}
+
 export function useLocation(): UseLocationResult {
   const [currentCoords, setCurrentCoords] = useState<GeoPoint | null>(null);
+  const [headingDegrees, setHeadingDegrees] = useState<number | null>(null);
   const [permissionStatus, setPermissionStatus] = useState<UseLocationResult['permissionStatus']>('checking');
   const [canAskAgain, setCanAskAgain] = useState(true);
   const [error, setError] = useState<string | null>(null);
@@ -45,10 +51,11 @@ export function useLocation(): UseLocationResult {
       const initial = await Location.getCurrentPositionAsync({ accuracy: Location.Accuracy.Balanced });
       if (!mounted.current || token !== generation.current) return;
       setCurrentCoords(toGeoPoint(initial));
+      setHeadingDegrees(validHeading(initial.coords.heading));
       const subscription = await Location.watchPositionAsync(
         { accuracy: Location.Accuracy.High, distanceInterval: config.locationThrottleMeters },
         position => {
-          if (mounted.current && token === generation.current) setCurrentCoords(toGeoPoint(position));
+          if (mounted.current && token === generation.current) { setCurrentCoords(toGeoPoint(position)); setHeadingDegrees(validHeading(position.coords.heading)); }
         },
         caught => {
           if (mounted.current && token === generation.current) setError(getErrorMessage(caught, 'Could not update your location.'));
@@ -71,6 +78,7 @@ export function useLocation(): UseLocationResult {
     } else {
       stopTracking();
       setCurrentCoords(null);
+      setHeadingDegrees(null);
       setPermissionStatus(permission.status === 'undetermined' ? 'needs-explanation' : 'denied');
       setIsLoading(false);
     }
@@ -112,6 +120,7 @@ export function useLocation(): UseLocationResult {
 
   return {
     currentCoords,
+    headingDegrees,
     permissionGranted: permissionStatus === 'granted',
     permissionStatus,
     canAskAgain,

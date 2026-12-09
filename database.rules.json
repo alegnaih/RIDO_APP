@@ -1,0 +1,72 @@
+{
+  "rules": {
+    ".read": false,
+    ".write": false,
+    "tripAccess": {
+      "$tripId": {
+        ".read": false,
+        ".write": false
+      },
+      ".indexOn": [
+        "status"
+      ]
+    },
+    "liveTrips": {
+      "$tripId": {
+        "locations": {
+          ".read": "auth != null && root.child('tripAccess').child($tripId).child('status').val() === 'active' && root.child('tripAccess').child($tripId).child('members').child(auth.uid).child('status').val() === 'active' && root.child('tripAccess').child($tripId).child('expiresAt').isNumber() && root.child('tripAccess').child($tripId).child('expiresAt').val() > now",
+          "$userId": {
+            ".write": "auth != null && auth.uid === $userId && newData.exists() && root.child('tripAccess').child($tripId).child('status').val() === 'active' && root.child('tripAccess').child($tripId).child('members').child(auth.uid).child('status').val() === 'active' && root.child('tripAccess').child($tripId).child('expiresAt').isNumber() && root.child('tripAccess').child($tripId).child('expiresAt').val() > now",
+            ".validate": "newData.hasChildren(['userId', 'latitude', 'longitude', 'capturedAt', 'receivedAt', 'sequenceNumber']) && newData.child('receivedAt').val() === now && (!data.exists() || (newData.child('sequenceNumber').val() > data.child('sequenceNumber').val() && newData.child('capturedAt').val() >= data.child('capturedAt').val()))",
+            "userId": {
+              ".validate": "newData.isString() && newData.val() === $userId"
+            },
+            "latitude": {
+              ".validate": "newData.isNumber() && newData.val() >= -90 && newData.val() <= 90"
+            },
+            "longitude": {
+              ".validate": "newData.isNumber() && newData.val() >= -180 && newData.val() <= 180"
+            },
+            "accuracyMeters": {
+              ".validate": "newData.isNumber() && newData.val() >= 0"
+            },
+            "speedKph": {
+              ".validate": "newData.isNumber() && newData.val() >= 0"
+            },
+            "headingDegrees": {
+              ".validate": "newData.isNumber() && newData.val() >= 0 && newData.val() < 360"
+            },
+            "capturedAt": {
+              ".validate": "newData.isNumber() && newData.val() > 0 && newData.val() <= now + 60000 && (!data.exists() || newData.val() >= data.val())"
+            },
+            "receivedAt": {
+              ".validate": "newData.isNumber() && newData.val() === now"
+            },
+            "sequenceNumber": {
+              ".validate": "newData.isNumber() && newData.val() >= 0 && newData.val() % 1 === 0 && (!data.exists() || newData.val() > data.val())"
+            },
+            "$other": {
+              ".validate": false
+            }
+          }
+        },
+        "presence": {
+          ".read": "auth != null && root.child('tripAccess').child($tripId).child('status').val() === 'active' && root.child('tripAccess').child($tripId).child('members').child(auth.uid).child('status').val() === 'active' && root.child('tripAccess').child($tripId).child('expiresAt').isNumber() && root.child('tripAccess').child($tripId).child('expiresAt').val() > now",
+          "$userId": {
+            ".write": "auth != null && auth.uid === $userId && newData.exists() && root.child('tripAccess').child($tripId).child('status').val() === 'active' && root.child('tripAccess').child($tripId).child('members').child(auth.uid).child('status').val() === 'active' && root.child('tripAccess').child($tripId).child('expiresAt').isNumber() && root.child('tripAccess').child($tripId).child('expiresAt').val() > now",
+            ".validate": "newData.hasChildren(['online', 'updatedAt']) && newData.child('updatedAt').val() === now",
+            "online": {
+              ".validate": "newData.isBoolean()"
+            },
+            "updatedAt": {
+              ".validate": "newData.isNumber() && newData.val() === now"
+            },
+            "$other": {
+              ".validate": false
+            }
+          }
+        }
+      }
+    }
+  }
+}

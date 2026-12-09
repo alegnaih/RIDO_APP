@@ -25,6 +25,13 @@ export const config = {
   locationBroadcastIntervalMs: 3000,
   sosPressDurationMs: 3000,
 
+  // Live convoy location tracking
+  locationStationaryHeartbeatMs: 15000,
+  locationStaleThresholdMs: 30000,
+  locationLastKnownThresholdMs: 60000,
+  locationPreferredAccuracyMeters: 50,
+  locationHistoryIntervalMs: 30000,
+
   // Mapbox
   mapStyleUrl: "mapbox://styles/mapbox/streets-v11",
 

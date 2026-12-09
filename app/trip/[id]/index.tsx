@@ -128,7 +128,12 @@ export default function TripDetailsScreen() {
         lifecycleLock.current = true;
         setLifecycleBusy(true);
         try {
-          await (action === 'start' ? startTrip(trip.id) : endTrip(trip.id));
+            if (action === 'start') {
+              await startTrip(trip.id);
+              router.push(`/trip/${trip.id}/live`);
+            } else {
+              await endTrip(trip.id);
+            }        
         } catch (error) {
           Alert.alert('Unable to update trip', error instanceof Error ? error.message : 'Please try again.');
         } finally {

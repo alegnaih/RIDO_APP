@@ -1,6 +1,8 @@
+
 import { getApp, setReactNativeAsyncStorage } from '@react-native-firebase/app';
-import { getAuth, sendPasswordResetEmail} from '@react-native-firebase/auth';
+import { getAuth } from '@react-native-firebase/auth';
 import { getFirestore } from '@react-native-firebase/firestore';
+import { getDatabase } from '@react-native-firebase/database';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { config } from '../constants/config';
 
@@ -9,19 +11,29 @@ setReactNativeAsyncStorage(AsyncStorage);
 
 /**
  * Auth instance for the default Firebase app.
- * Created lazily so importing a module never initialises native Firebase state.
  */
-export function getFirebaseAuth() 
-{
+export function getFirebaseAuth() {
   return getAuth(getApp());
-
 }
 
 /**
- * Firestore instance for the default Firebase app.
- * Created lazily so importing a module never initialises native Firebase state.
+ * Firestore instance for persistent application records.
  */
 export function getFirebaseFirestore() {
   return getFirestore(getApp());
 }
 
+/**
+ * Realtime Database instance for live convoy tracking.
+ */
+export function getFirebaseDatabase() {
+  const databaseUrl = config.firebaseDatabaseUrl.trim();
+
+  if (!databaseUrl.startsWith('https://')) {
+    throw new Error(
+      'Missing or invalid Firebase Realtime Database URL.'
+    );
+  }
+
+  return getDatabase(getApp(), databaseUrl);
+}
