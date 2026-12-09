@@ -17,7 +17,7 @@
           ".read": "auth != null && root.child('tripAccess').child($tripId).child('status').val() === 'active' && root.child('tripAccess').child($tripId).child('members').child(auth.uid).child('status').val() === 'active' && root.child('tripAccess').child($tripId).child('expiresAt').isNumber() && root.child('tripAccess').child($tripId).child('expiresAt').val() > now",
           "$userId": {
             ".write": "auth != null && auth.uid === $userId && newData.exists() && root.child('tripAccess').child($tripId).child('status').val() === 'active' && root.child('tripAccess').child($tripId).child('members').child(auth.uid).child('status').val() === 'active' && root.child('tripAccess').child($tripId).child('expiresAt').isNumber() && root.child('tripAccess').child($tripId).child('expiresAt').val() > now",
-            ".validate": "newData.hasChildren(['userId', 'latitude', 'longitude', 'capturedAt', 'receivedAt', 'sequenceNumber']) && newData.child('receivedAt').val() === now && (!data.exists() || (newData.child('sequenceNumber').val() > data.child('sequenceNumber').val() && newData.child('capturedAt').val() >= data.child('capturedAt').val()))",
+            ".validate": "newData.hasChildren(['userId', 'latitude', 'longitude', 'capturedAt', 'receivedAt', 'sequenceNumber']) && newData.child('receivedAt').val() === now && (!data.exists() || (newData.child('sequenceNumber').val() > data.child('sequenceNumber').val() && newData.child('capturedAt').val() >= data.child('capturedAt').val())) && newData.child('capturedAt').val() >= now - 30000 && newData.child('capturedAt').val() <= now + 10000",
             "userId": {
               ".validate": "newData.isString() && newData.val() === $userId"
             },
@@ -37,13 +37,13 @@
               ".validate": "newData.isNumber() && newData.val() >= 0 && newData.val() < 360"
             },
             "capturedAt": {
-              ".validate": "newData.isNumber() && newData.val() > 0 && newData.val() <= now + 60000 && (!data.exists() || newData.val() >= data.val())"
+              ".validate": "newData.isNumber() && newData.val() > 0 && newData.val() <= now + 60000 && (!data.exists() || newData.val() >= data.val()) && newData.val() % 1 === 0"
             },
             "receivedAt": {
               ".validate": "newData.isNumber() && newData.val() === now"
             },
             "sequenceNumber": {
-              ".validate": "newData.isNumber() && newData.val() >= 0 && newData.val() % 1 === 0 && (!data.exists() || newData.val() > data.val())"
+              ".validate": "newData.isNumber() && newData.val() >= 0 && newData.val() % 1 === 0 && (!data.exists() || newData.val() > data.val()) && newData.val() <= 9007199254740991"
             },
             "$other": {
               ".validate": false
@@ -63,6 +63,9 @@
             },
             "$other": {
               ".validate": false
+            },
+            "sharing": {
+              ".validate": "newData.isBoolean()"
             }
           }
         }

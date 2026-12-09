@@ -38,3 +38,18 @@ test('location deletion denied',async()=>{await write();await assertFails(remove
 test('own presence allowed, other denied',async()=>{const p={online:true,updatedAt:serverTimestamp()};await assertSucceeds(set(ref(db('rider'),`${base}/presence/rider`),p));await assertFails(set(ref(db('leader'),`${base}/presence/rider`),p));});
 test('expired presence denied',async()=>{await seed({expiresAt:Date.now()-1000});await assertFails(set(ref(db('rider'),`${base}/presence/rider`),{online:true,updatedAt:serverTimestamp()}));await assertFails(get(ref(db('rider'),`${base}/presence`)));});
 test('renewed lease permits operations',async()=>{await seed({expiresAt:Date.now()-1000});await assertFails(write());await seed();await assertSucceeds(write());});
+
+test('stale capture denied',()=>assertFails(write('rider',{...loc(),capturedAt:Date.now()-60000})));
+test('future capture denied',()=>assertFails(write('rider',{...loc(),capturedAt:Date.now()+30000})));
+test('unsafe sequence denied',()=>assertFails(write('rider',{...loc(),sequenceNumber:9007199254740992})));
+
+test('explicit sharing state accepts boolean and rejects invalid type', async()=>{
+ const p=ref(db('rider'),`${base}/presence/rider`);
+ await assertSucceeds(set(p,{online:true,sharing:true,updatedAt:serverTimestamp()}));
+ await assertSucceeds(update(p,{online:false,updatedAt:serverTimestamp()}));
+ await assertSucceeds(set(p,{online:false,sharing:false,updatedAt:serverTimestamp()}));
+ await assertFails(set(p,{online:false,sharing:'false',updatedAt:serverTimestamp()}));
+});
+test('other member cannot change sharing state',async()=>{
+ await assertFails(set(ref(db('leader'),`${base}/presence/rider`),{online:false,sharing:false,updatedAt:serverTimestamp()}));
+});

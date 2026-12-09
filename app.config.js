@@ -66,8 +66,8 @@ module.exports = ({ config }) => ({  ...config,
     [
       'expo-location',
       {
-        isAndroidBackgroundLocationEnabled: false,
-        isAndroidForegroundServiceEnabled: false,
+        isAndroidBackgroundLocationEnabled: true,
+        isAndroidForegroundServiceEnabled: true,
         isIosBackgroundLocationEnabled: false,
 
         locationWhenInUsePermission:

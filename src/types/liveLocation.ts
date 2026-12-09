@@ -45,6 +45,7 @@ export type LocationFreshness =
  */
 export interface RiderPresence {
   online: boolean;
+  sharing?: boolean; // false = explicit stop; absent = legacy record
   updatedAt: number;
 }
 
