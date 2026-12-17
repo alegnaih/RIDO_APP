@@ -46,14 +46,37 @@ export function createConvoySession(tripId: string, userId: string, cb: Callback
     cb.status('connecting');
     const current = () => !closed && connected && generation === token && authorizedUser();
     void (async () => {
-      const snapshot = await get(own);
+    //  const snapshot = await get(own);
+ //   console.log('[RIDO Tracking] 01 - Reading own location');
+    const snapshot = await get(own);
+   // console.log('[RIDO Tracking] 01 - Success');
       if (!current()) return;
       const last = snapshot.val();
       sequence = Math.max(sequence, Number.isSafeInteger(last?.sequenceNumber) ? last.sequenceNumber : 0);
       previous = null;
-      await disconnect.update({ online: false, updatedAt: serverTimestamp() });
+    //  await disconnect.update({ online: false, updatedAt: serverTimestamp() });
+ //   console.log('[RIDO Tracking] 02 - Registering disconnect handler');
+
+    await disconnect.set({
+      online: false,
+       sharing: true,
+      updatedAt: serverTimestamp()
+    });
+
+   // console.log('[RIDO Tracking] 02 - Success');
+
       if (!current()) return;
-      await set(presence, { online: true, sharing: true, updatedAt: serverTimestamp() });
+     // await set(presence, { online: true, sharing: true, updatedAt: serverTimestamp() });
+//    console.log('[RIDO Tracking] 03 - Setting online presence');
+
+    await set(presence, {
+      online: true,
+      sharing: true,
+      updatedAt: serverTimestamp()
+    });
+
+   // console.log('[RIDO Tracking] 03 - Success');
+
       if (!current()) return;
         streamUnsub.push(onValue(locationRef, s => {
     if (closed || !connected) return;
@@ -82,7 +105,16 @@ export function createConvoySession(tripId: string, userId: string, cb: Callback
     const token = generation;
     sequence = payload.sequenceNumber;
     try {
-      await set(own, { ...payload, receivedAt: serverTimestamp() });
+      // await set(own, { ...payload, receivedAt: serverTimestamp() });
+      //console.log('[RIDO Tracking] 04 - Publishing location');
+
+      await set(own, {
+        ...payload,
+        receivedAt: serverTimestamp()
+      });
+
+    //  console.log('[RIDO Tracking] 04 - Success');
+
       if (!closed && token === generation) previous = payload;
     } catch (e) { if (!closed && connected && token === generation) fail(e); }
     finally { busy = false; }
